@@ -10,7 +10,7 @@ import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const output = "skills/herdr-bots/scripts";
-const workspaces = ["protocol", "hc", "bots", "cli", "board", "board-ui"];
+const workspaces = ["protocol", "hc", "bots", "cli", "collab", "board", "board-ui"];
 const workspaceEntry = [
   'import { protocol } from "@herdr-bots/protocol";',
   'import { cli } from "./index.js";',
@@ -70,9 +70,14 @@ function fixture(t: TestContext) {
   write("packages/cli/src/lazy.ts", 'export const lazy = "lazy-chunk";\n');
   write("packages/bots/src/adapters/old.ts", "export default 1;");
   write("assets/a file", "original");
-  write("packages/board/src/index.ts", 'export const label = "board fixture";\n');
+  mkdirSync(path("packages/collab/src/model"));
+  mkdirSync(path("packages/collab/src/delivery"));
+  write("packages/collab/src/model/inputs.ts", "export interface TaskInput { eventId: string }\n");
+  write("packages/collab/src/delivery/batch.ts", 'export const label = "board fixture";\n');
+  write("packages/board/src/index.ts", 'export { label } from "@herdr-bots/collab/delivery";\n');
   write("packages/board/src/entry.ts", 'console.log((await import("./index.js")).label);\n');
-  write("packages/board-ui/src/index.ts", 'export const ui = "board ui";\n');
+  mkdirSync(path("packages/board-ui/src/shared/api"), { recursive: true });
+  write("packages/board-ui/src/shared/api/client.ts", 'export const ui = "board ui";\n');
   mkdirSync(path("packages/board-ui/src/app/styles"), { recursive: true });
   write("packages/board-ui/src/index.html", "<!doctype html><title>fixture board</title><div id=\"app-root\"></div>");
   write("packages/board-ui/src/main.tsx", 'import { render } from "preact";\nrender(<div class="fixture">board</div>, document.getElementById("app-root")!);\n');
@@ -134,6 +139,9 @@ test("splitting emits entry-only shebang and deterministic chunks that run stand
 
 test("build and staged verification reject forbidden inputs even in a lazy bots import", t => {
   const { git, run, write } = fixture(t);
+  write("packages/cli/dist/entry.js", 'console.log(await import("@herdr-bots/collab/delivery"));');
+  assert.match(run(false, process.execPath, "scripts/bundle-skill.mjs"),
+    /Forbidden bots\.mjs inputs:[\s\S]*packages\/collab\/dist\/delivery\/batch\.js/);
   write("packages/cli/src/task.ts", "export const value = 1;");
   write("packages/cli/src/entry.ts", 'console.log((await import("./task.js")).value);');
   const forbidden = /Forbidden bots\.mjs inputs:[\s\S]*packages\/cli\/dist\/task\.js/;
@@ -194,7 +202,8 @@ test("offline builds resolve local workspace declarations and clean obsolete out
   run(true, "npm", "run", "build");
   for (const name of workspaces) {
     assert.equal(existsSync(path(`packages/${name}/dist/stale.js`)), false);
-    assert.ok(existsSync(path(`packages/${name}/dist/index.d.ts`)));
+    const manifest = JSON.parse(readFileSync(path(`packages/${name}/package.json`), "utf8"));
+    assert.ok(existsSync(path(`packages/${name}/${manifest.exports["."].types}`)));
   }
   for (const entry of ["packages/cli/dist/entry.js", `${output}/bots.mjs`]) {
     assert.equal(run(true, process.execPath, entry), "protocol fixture hc fixture bots cli");
@@ -289,7 +298,7 @@ test("real commits check staged inputs and bundles independently of unstaged edi
   assert.equal(git("diff", "--cached", "--name-only"), "packages/cli/src/entry.ts");
   git("restore", "--staged", "packages/cli/src");
   for (const file of ["package-lock.json", "scripts/bundle-skill.mjs", "scripts/clean-dist.mjs", "scripts/build-workspaces.mjs",
-    "packages/hc/src/index.ts", "tsconfig.json", "tsconfig.board-ui.json"]) {
+    "packages/hc/src/index.ts", "packages/collab/src/delivery/batch.ts", "tsconfig.json", "tsconfig.board-ui.json"]) {
     write(file, "{}");
     git("add", file);
     assert.match(run(false, "git", "commit", "-qm", "missing dependencies"), /npm ci/);

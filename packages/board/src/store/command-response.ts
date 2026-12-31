@@ -2,7 +2,8 @@ import {
   isRecord, isTaskId, validateAnswers, validateFields, validateTaskRecord,
   type BoardArtifactView, type BoardItem, type TaskHandlerCatalogPayload,
 } from "@herdr-bots/protocol";
-import type { TaskContext, TaskInput } from "./records.js";
+import type { TaskInput } from "@herdr-bots/collab";
+import type { TaskContext } from "./records.js";
 
 function nullableString(value: unknown): boolean {
   return value === null || typeof value === "string";

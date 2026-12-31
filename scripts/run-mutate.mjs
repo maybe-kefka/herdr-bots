@@ -4,7 +4,7 @@ import { relative, sep } from "node:path";
 import { incrementalFile } from "../stryker.config.mjs";
 
 function isCoreSource(file) {
-  return /^packages\/(?:hc|protocol|board|bots)\/src\/[\w./-]+\.ts$/.test(file) && !file.endsWith(".d.ts")
+  return /^packages\/(?:hc|protocol|board|bots|collab)\/src\/[\w./-]+\.ts$/.test(file) && !file.endsWith(".d.ts")
     && lstatSync(file, { throwIfNoEntry: false })?.isFile();
 }
 

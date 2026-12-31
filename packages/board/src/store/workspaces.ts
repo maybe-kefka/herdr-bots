@@ -1,11 +1,12 @@
 import { realpathSync, statSync } from "node:fs";
 import { basename, isAbsolute, resolve } from "node:path";
+import { isRecord } from "./types.js";
+import { sameBoardHome } from "@herdr-bots/collab/paths";
 import type {
   BoardWorkspaceDefaultSource, BoardWorkspaceEntry, BoardWorkspacesPayload,
 } from "@herdr-bots/protocol/catalog";
 import { expandTilde, normalizeHomePath } from "@herdr-bots/bots/workspace";
 import { isDeepStrictEqual } from "node:util";
-import { isRecord, sameBoardHome } from "./paths.js";
 import { boardTransaction, readRecord, writeRecord } from "./sqlite.js";
 
 function fail(message: string, statusCode: number): never {

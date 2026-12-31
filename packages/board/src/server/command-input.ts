@@ -1,6 +1,6 @@
 import type { IncomingMessage } from "node:http";
 import { validateFields, type BoardField } from "@herdr-bots/protocol";
-import { TaskStoreError } from "../store/index.js";
+import { TaskStoreError } from "@herdr-bots/collab/errors";
 import { tokenEquals } from "./http.js";
 
 // Path references and terminal selections require a direct local CLI connection.

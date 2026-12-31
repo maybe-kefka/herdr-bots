@@ -1,6 +1,8 @@
+import { boardTaskDir, canonicalPath, sameBoardHome } from "@herdr-bots/collab/paths";
 import type { TaskHandlerCatalogInput, TaskHandlerEntry, TaskHandlerSelection } from "@herdr-bots/protocol/task-handlers";
+import { checkTaskPermission, resolveTaskActor } from "@herdr-bots/collab/permissions";
 import {
-  activeTaskWorkers, checkTaskPermission, currentTaskOwner, resolveTaskActor, taskOwners,
+  activeTaskWorkers, currentTaskOwner, taskOwners,
   type TaskActor, type TaskRecord, type TaskTraceNode,
 } from "@herdr-bots/protocol/tasks";
 import { hcGetTerminalAsync } from "@herdr-bots/hc/cli";
@@ -8,15 +10,14 @@ import { traceNode } from "./trace-session.js";
 import { observeRole } from "./task-trace.js";
 import { resolve } from "node:path";
 import { rmSync, statSync } from "node:fs";
-import { canonicalPath, sameBoardHome } from "./paths.js";
 import { taskActorInputFromEnv } from "../workspace/agent-env.js";
 import { assertSafeAgentCwd, isInsidePath } from "@herdr-bots/bots/workspace";
+import { TaskStoreError } from "@herdr-bots/collab/errors";
 import {
-  TaskStoreError, addOwnerMessage, addUserFollowup, ownerLaunchFailure,
-  applyTaskReply, attachOwnerTerminal, createTaskRecord, finishTask,
-  newEventId, newTaskId, planHandoffTaskRecord, readTaskOrNull, reopenTaskRecord,
-  resumeOwnerRecord, taskDirFor,
-} from "./tasks.js";
+  addOwnerMessage, addUserFollowup, ownerLaunchFailure, applyTaskReply, attachOwnerTerminal, finishTask,
+  newEventId, newTaskId, planHandoffTaskRecord, reopenTaskRecord, resumeOwnerRecord,
+} from "@herdr-bots/collab/tasks";
+import { createTaskRecord } from "./tasks.js";
 import {
   prepareTaskAttachments, withFollowupAttachments, writeTaskAttachmentFiles, type TaskAttachmentUpload,
 } from "./task-attachments.js";
@@ -24,7 +25,7 @@ import {
   launchTaskOwner as launchTarget, resolveTaskHandler, selectedResident, taskPromptText,
   type TaskLaunchExecutor,
 } from "./task-launch.js";
-import { commitTask, withTaskLocks, type TaskLocks } from "./task-storage.js";
+import { commitTask, readTaskOrNull, withTaskLocks, type TaskLocks } from "./task-storage.js";
 import { ownerReceipts, ownerTurn, ownerTurnAsync, withLaunchReceipt, type TaskResponseOptions } from "./task-ack.js";
 import { withTaskPreview, type PreviewReader } from "./sqlite.js";
 import { readTaskContext } from "./task-context.js";
@@ -174,7 +175,7 @@ function planAssignment(
     task: assigned,
     delivery: {
       eventId: event.id, target: terminalId, managed: launch.managed, env: context.env ?? process.env, source: context.source,
-      message: taskPromptText({ task: assigned, taskDir: taskDirFor(context.home, task.id), eventId: event.id }),
+      message: taskPromptText({ task: assigned, taskDir: boardTaskDir(context.home, task.id), eventId: event.id }),
     },
   };
 }
@@ -229,7 +230,7 @@ export async function createTaskEntry(
       }, held));
     } catch (error) {
       if (!readTaskOrNull(context.home, taskId)) {
-        rmSync(taskDirFor(context.home, taskId), { recursive: true, force: true });
+        rmSync(boardTaskDir(context.home, taskId), { recursive: true, force: true });
       }
       throw error;
     }
@@ -406,7 +407,7 @@ export async function followupTaskEntry(
             eventId: followup.eventId, resumeEventId, target, env, source: context.source,
             managed: launch?.managed ?? inspection?.managed,
             message: taskPromptText({
-              task: next, taskDir: taskDirFor(context.home, task.id), kind: "followup", message: prompt, eventId, resumeEventId,
+              task: next, taskDir: boardTaskDir(context.home, task.id), kind: "followup", message: prompt, eventId, resumeEventId,
             }),
           },
         };

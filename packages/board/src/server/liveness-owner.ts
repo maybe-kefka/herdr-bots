@@ -1,11 +1,12 @@
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { basename, join } from "node:path";
+import { boardTaskDir } from "@herdr-bots/collab/paths";
 import { hcGetTerminalAsync } from "@herdr-bots/hc/cli";
 import { pendingTerminalDeliveries, readTerminalDelivery, waitForTerminalDeliveryAsync } from "@herdr-bots/hc/delivery";
 import { currentTaskOwner } from "@herdr-bots/protocol/tasks";
 import {
-  boardTaskDir, enqueueDelivery, isRecord, listBoardItems, listTasks, publishDeliveries, withTaskLocks,
+  enqueueDelivery, isRecord, listBoardItems, listTasks, publishDeliveries, withTaskLocks,
   pendingEvents, readJsonFile, readTaskOrNull, taskDigestRow, type BoardItem, type DigestNotice,
 } from "../store/index.js";
 import { deliveryStatus } from "../store/sqlite.js";
@@ -51,7 +52,7 @@ function waitReason(node: LivenessTerminal | undefined, terminals: LivenessTermi
 type Receipt = { state: "nudged" } | { state: "failed" | "unknown"; error: string };
 
 function receipt(marker: string): Receipt {
-  const stored = readJsonFile<unknown>(marker);
+  const stored = readJsonFile(marker);
   if (isRecord(stored)) {
     if (stored.state === "nudged") return { state: "nudged" };
     if ((stored.state === "failed" || stored.state === "unknown") && typeof stored.error === "string") {

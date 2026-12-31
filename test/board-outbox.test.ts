@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
+import { boardItemFile, boardPaths, boardTaskFile } from "@herdr-bots/collab/paths";
 import { readTerminalDelivery } from "@herdr-bots/hc/delivery";
+import { addUserFollowup } from "@herdr-bots/collab/tasks";
 import {
-  addUserFollowup, answerBoardItemEntry, atomicWriteJson, bindTaskWorker, boardItemFile, boardPaths, boardTaskFile,
+  answerBoardItemEntry, atomicWriteJson, bindTaskWorker,
   boardTransaction, createBoardItem, createTaskAskEntry, createTaskRecord, enqueueDelivery, followupTaskEntry,
   listDeliveries, migrateBoard, publishDeliveries, readBoardItem, readTask, saveBoardAnswers, tryDeliverBoardItem, useTaskContext,
 } from "@herdr-bots/board/store";

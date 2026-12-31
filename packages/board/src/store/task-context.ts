@@ -1,16 +1,17 @@
 import { randomUUID } from "node:crypto";
 import { join, resolve } from "node:path";
+import { acquireFileLock } from "@herdr-bots/hc/delivery";
+import { boardItemDeliveryLock, boardTaskFilesDir, contextPath, sameBoardHome } from "@herdr-bots/collab/paths";
 import { currentTaskOwner, type TaskRecord } from "@herdr-bots/protocol/tasks";
-import { acquireFileLock } from "./file-lock.js";
 import { formatBoardReply, listBoardItems, readBoardItem, writeBoardItem } from "./items.js";
-import { boardItemDeliveryLock, boardTaskFilesDir, sameBoardHome } from "./paths.js";
 import { settleDelivery, type PreviewReader } from "./sqlite.js";
 import { pendingEvents } from "./task-ack.js";
-import { commitTask, listTasks, readTask, readTaskOrNull, TaskStoreError, withTaskLocks, type TaskLocks } from "./task-storage.js";
-import { contextPath, loadState, saveState, withContextLock, type TaskContext, type TerminalState } from "./task-context-storage.js";
+import { TaskStoreError } from "@herdr-bots/collab/errors";
+import { commitTask, listTasks, readTask, readTaskOrNull, withTaskLocks, type TaskLocks } from "./task-storage.js";
+import { loadState, saveState, withContextLock, type TaskContext, type TerminalState } from "./task-context-storage.js";
 import type { BoardDelivery, BoardItem } from "./types.js";
-import type { TaskInput } from "./records.js";
-export type { TaskContext, TaskInput } from "./records.js";
+import type { DigestRow, TaskInput } from "@herdr-bots/collab";
+export type { TaskContext } from "./records.js";
 
 function residentOwner(task: TaskRecord, terminalId: string): boolean {
   const owner = currentTaskOwner(task);
@@ -119,14 +120,6 @@ export interface DigestNotice {
   home: string;
   target: string;
   rows: DigestRow[];
-}
-
-interface DigestRow {
-  key: string;
-  taskId: string;
-  title: string;
-  inputs: Pick<TaskInput, "eventId" | "kind">[];
-  fresh: boolean;
 }
 
 export function taskDigestRow(

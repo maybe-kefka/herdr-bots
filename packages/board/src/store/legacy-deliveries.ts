@@ -1,8 +1,9 @@
 import { existsSync, lstatSync, readdirSync } from "node:fs";
 import { join, relative } from "node:path";
+import { isPidAlive, readJsonFile } from "./io.js";
+import { isRecord } from "./types.js";
 import { validateTaskRecord } from "@herdr-bots/protocol/task-validation";
 import { isTaskId } from "@herdr-bots/protocol/tasks";
-import { isPidAlive, isRecord, readJsonFile } from "./paths.js";
 import type { LegacyRecord } from "./records.js";
 import { validItem } from "./command-response.js";
 
@@ -68,7 +69,7 @@ export function legacyDeliveries(dir: string, rows: Iterable<LegacyRecord>, add:
   const entries = existsSync(root) && lstatSync(root).isDirectory() ? readdirSync(root, { withFileTypes: true }) : [];
   for (const entry of entries) {
     if (!entry.isFile() || !/^\.queue-.*\.json$/.test(entry.name)) continue;
-    const ids = readJsonFile<unknown>(join(root, entry.name));
+    const ids = readJsonFile(join(root, entry.name));
     if (Array.isArray(ids)) for (const id of ids) if (typeof id === "string") order.add(id);
   }
   for (const id of pending.keys()) order.add(id);
@@ -85,7 +86,7 @@ export function legacyDeliveries(dir: string, rows: Iterable<LegacyRecord>, add:
     function read(file: string) {
       const name = join(path, `${file}.json`);
       if (!journals.has(id) || !existsSync(name)) return;
-      const value = lstatSync(name).isFile() ? readJsonFile<unknown>(name) : null;
+      const value = lstatSync(name).isFile() ? readJsonFile(name) : null;
       return isRecord(value) ? value : null;
     }
     const request = read("request") ?? read("claimed");

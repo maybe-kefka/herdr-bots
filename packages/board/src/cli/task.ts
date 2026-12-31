@@ -1,3 +1,4 @@
+import { boardTaskDir, sameBoardHome } from "@herdr-bots/collab/paths";
 import type { Command } from "commander";
 import { resolve } from "node:path";
 import { boardBridge, type BoardBridge, type BoardServerInfo } from "../store/board-client.js";
@@ -5,7 +6,7 @@ import { commandRequest, commandTaskId, connectCommandBoard } from "../store/com
 import {
   collectTaskHandlerCatalog, createHomeWorkspaceRegistry, createTaskEntry, defaultTaskLaunchExecutor, doneTaskEntry,
   followupTaskEntry, handlerSelection, handoffTaskEntry, listTasks, readTask, readTaskContext,
-  useTaskContext, replyTaskEntry, sameBoardHome, taskActorFromEnv, taskDirFor, taskStoreHomeFromEnv, type TaskServiceContext,
+  useTaskContext, replyTaskEntry, taskActorFromEnv, taskStoreHomeFromEnv, type TaskServiceContext,
 } from "../store/collab.js";
 import {
   currentTaskOwner, isTaskStatus, type TaskActor, type TaskHandlerEntry,
@@ -77,7 +78,7 @@ function printTask(task: TaskRecord, home: string): void {
   console.log(`owner:      ${owner ? `${owner.workspace} / ${owner.name} (epoch ${owner.epoch}, terminal ${owner.terminalId ?? "-"})` : "-"}`);
   console.log(`workspace:  ${task.workspace}`);
   console.log(`cwd:        ${task.cwd}`);
-  console.log(`taskDir:    ${taskDirFor(home, task.id)}`);
+  console.log(`taskDir:    ${boardTaskDir(home, task.id)}`);
   if (task.scope) console.log(`scope:      ${task.scope}`);
   if (task.prompt) console.log(`prompt:     ${task.prompt}`);
   if (task.summary) console.log(`summary:    ${task.summary}`);

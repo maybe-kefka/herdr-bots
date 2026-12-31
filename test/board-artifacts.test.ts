@@ -5,8 +5,9 @@ import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
+import { boardPaths } from "@herdr-bots/collab/paths";
 import {
-  ARTIFACT_MAX_FILE_BYTES, addArtifact, artifactToView, boardPaths, boardTransaction, listArtifacts, readArtifact, readArtifactEntries,
+  ARTIFACT_MAX_FILE_BYTES, addArtifact, artifactToView, boardTransaction, listArtifacts, readArtifact, readArtifactEntries,
   readArtifactText, removeArtifact,
 } from "@herdr-bots/board/store";
 import { createBoardServer } from "@herdr-bots/board/server";

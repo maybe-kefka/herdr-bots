@@ -1,6 +1,7 @@
 import type { TerminalReceipt } from "@herdr-bots/hc/delivery";
+import { isRecord } from "@herdr-bots/protocol/types";
 import {
-  confirmTaskWorkerReply, digestDeliveryId, inspectTaskWorker, isWorkerReport, isRecord, recordTaskWorkerReply, type WorkerReport,
+  confirmTaskWorkerReply, digestDeliveryId, inspectTaskWorker, isWorkerReport, recordTaskWorkerReply, type WorkerReport,
 } from "../store/collab.js";
 import {
   confirmCollabDelivery as confirm, submitCollabDelivery as submit, type CollabReceipt, type CollabSubmission,

@@ -1,6 +1,6 @@
 import type { QueuedDelivery } from "@herdr-bots/hc/delivery";
 import type { TaskDeliveryState, TaskRecord } from "@herdr-bots/protocol/tasks";
-import type { DigestNotice, TaskInput } from "./task-context.js";
+import type { DigestRow, TaskInput } from "../model/inputs.js";
 
 interface DeliveryAttempt extends QueuedDelivery {
   readonly taskId: string;
@@ -22,7 +22,7 @@ export type DeliveryCandidate = DeliveryAttempt & (
 
 type DeliveryBatch =
   | { kind: "send"; count: number; message: string }
-  | { kind: "digest"; count: number; rows: DigestNotice["rows"] };
+  | { kind: "digest"; count: number; rows: DigestRow[] };
 
 function followupHeader(item: Extract<DeliveryCandidate, { kind: "TASK_FOLLOWUP" }>) {
   return `[TASK_FOLLOWUP] | task=${item.taskId} | task_dir=${item.taskDir} | `;
@@ -46,7 +46,7 @@ function activeMessage(members: DeliveryCandidate[]): string {
 export function selectDeliveryBatch(queue: readonly DeliveryCandidate[]): DeliveryBatch | undefined {
   const head = queue[0];
   if (!head) return;
-  const rows = new Map<string, DigestNotice["rows"][number]>();
+  const rows = new Map<string, DigestRow>();
   const members: DeliveryCandidate[] = [];
   let count = 0;
   for (const item of queue) {
@@ -62,7 +62,7 @@ export function selectDeliveryBatch(queue: readonly DeliveryCandidate[]): Delive
       if (item.kind === "HARNESS_NUDGE") break;
       const { taskId, ownerEpoch, eventId, kind } = item;
       const key = `${taskId}:${ownerEpoch}`;
-      const row: DigestNotice["rows"][number] = rows.get(key) ?? { key, taskId, title: current.title, inputs: [], fresh: true };
+      const row: DigestRow = rows.get(key) ?? { key, taskId, title: current.title, inputs: [], fresh: true };
       row.inputs.push({ eventId, kind });
       rows.set(key, row);
     }

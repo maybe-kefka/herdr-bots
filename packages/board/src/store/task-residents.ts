@@ -1,12 +1,13 @@
 import { isAbsolute } from "node:path";
+import { isRecord } from "./types.js";
+import { sameBoardHome } from "@herdr-bots/collab/paths";
 import { hcTerminalsByAnyLabel } from "@herdr-bots/hc/cli";
 import { assertSafeAgentCwd } from "@herdr-bots/bots/workspace";
 import { inspectTerminal } from "@herdr-bots/hc/delivery";
 import type { BoardTerminalView } from "@herdr-bots/protocol/terminal-types";
 import type { TaskHandlerCatalogPayload, TaskHandlerEntry, TaskHandlerInstance } from "@herdr-bots/protocol/task-handlers";
 import type { TaskRecord } from "@herdr-bots/protocol/tasks";
-import { isRecord, sameBoardHome } from "./paths.js";
-import { listTasks } from "./tasks.js";
+import { listTasks } from "./task-storage.js";
 import { traceNode } from "./trace-session.js";
 
 export type ResidentHandler = Pick<TaskHandlerEntry, "name" | "workspace" | "session" | "role"> & {

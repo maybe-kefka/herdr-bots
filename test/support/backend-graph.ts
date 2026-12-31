@@ -79,7 +79,8 @@ const ALLOWED_DEPENDENCIES: Record<string, readonly string[]> = {
   protocol: [],
   bots: ["@herdr-bots/hc", "jsonc-parser"],
   cli: ["@herdr-bots/bots", "@herdr-bots/hc", "commander", "@clack/prompts", "picocolors"],
-  board: ["@herdr-bots/bots", "@herdr-bots/hc", "@herdr-bots/protocol", "commander", "picocolors"],
+  collab: ["@herdr-bots/bots", "@herdr-bots/hc", "@herdr-bots/protocol"],
+  board: ["@herdr-bots/bots", "@herdr-bots/collab", "@herdr-bots/hc", "@herdr-bots/protocol", "commander", "picocolors"],
   "board-ui": ["@herdr-bots/protocol"],
 };
 

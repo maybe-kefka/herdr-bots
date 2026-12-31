@@ -3,9 +3,8 @@ import {
   currentTaskOwner, taskWorkers, type TaskActor, type TaskAskEvent, type TaskOwnerRole, type TaskRecord,
 } from "@herdr-bots/protocol/tasks";
 import { listBoardItems } from "./items.js";
-import { isRecord } from "./paths.js";
 import type { TaskLocks } from "./task-storage.js";
-import type { BoardItem } from "./types.js";
+import { isRecord, type BoardItem } from "./types.js";
 
 function askedByOwner(event: TaskAskEvent, owner: TaskOwnerRole, items: BoardItem[]): boolean {
   if (event.askerId) return event.askerId === owner.id;

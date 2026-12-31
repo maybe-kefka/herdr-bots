@@ -1,19 +1,18 @@
 // 任务 Worker 绑定与回报：记录派发任期、核对当前 Owner 权限并维护运行/结束事件。
 import { randomBytes } from "node:crypto";
 import { resolve } from "node:path";
+import { isRecord } from "./types.js";
+import { checkTaskPermission, resolveTaskActor } from "@herdr-bots/collab/permissions";
 import {
-  checkTaskPermission, currentTaskOwner, resolveTaskActor,
-  type TaskRecord, type TaskReplyEvent, type TaskTraceNode,
+  currentTaskOwner, type TaskRecord, type TaskReplyEvent, type TaskTraceNode,
   type TaskWorkerEvent, type TaskWorkerRole, type TaskWorkerStatus,
 } from "@herdr-bots/protocol/tasks";
 import { invalidateTaskContext, needsTaskDigest } from "./task-context.js";
-import { isRecord } from "./paths.js";
 import { observeRole } from "./task-trace.js";
 import { withOwnerLock } from "./task-receipts.js";
-import {
-  assignWorker, newEventId, TaskStoreError, readTask, readTaskOrNull, reconcileTaskWait, settleWorkerBlocks,
-} from "./tasks.js";
-import { commitTask, commitTaskWithResult } from "./task-storage.js";
+import { assignWorker, newEventId, reconcileTaskWait, settleWorkerBlocks } from "@herdr-bots/collab/tasks";
+import { TaskStoreError } from "@herdr-bots/collab/errors";
+import { commitTask, commitTaskWithResult, readTask, readTaskOrNull } from "./task-storage.js";
 
 function nowIso(): string {
   return new Date().toISOString();

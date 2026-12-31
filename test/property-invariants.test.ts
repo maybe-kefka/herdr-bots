@@ -4,10 +4,8 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import * as fc from "fast-check";
-import {
-  addOwnerMessage, answerTaskAsk, createTaskRecord, openTaskAsk, planHandoffTaskRecord,
-} from "@herdr-bots/board/store";
-import { selectDeliveryBatch, type DeliveryCandidate } from "@herdr-bots/board/store/task-delivery";
+import { addOwnerMessage, answerTaskAsk, createTask, openTaskAsk, planHandoffTaskRecord } from "@herdr-bots/collab/tasks";
+import { selectDeliveryBatch, type DeliveryCandidate } from "@herdr-bots/collab/delivery";
 import { validatePassthroughArgs } from "@herdr-bots/bots/config";
 import { enforceStandaloneSpawn, launcherFiles, WINDOWS_LAUNCHER_HELPER } from "@herdr-bots/bots/runner";
 import { resolveToolsFromStack } from "@herdr-bots/bots/tools";
@@ -18,7 +16,8 @@ import {
 import {
   createHcFrameDecoder, decodeResizePayload, encodeHcFrame, encodeResizePayload, HC_FRAME_HEADER_BYTES, HC_FRAME_RESIZE,
 } from "@herdr-bots/hc";
-import { checkTaskPermission, currentTaskOwner, resolveTaskActor, taskOwners } from "@herdr-bots/protocol/tasks";
+import { checkTaskPermission, resolveTaskActor } from "@herdr-bots/collab/permissions";
+import { currentTaskOwner, taskOwners } from "@herdr-bots/protocol/tasks";
 import { localFixture, writeBot } from "./support/task-handoff.ts";
 
 const runs = { seed: 0x5eed, numRuns: 100 };
@@ -168,12 +167,12 @@ test("Windows launchers round-trip Unicode paths and preserve the raw argument t
   }
 });
 
-test("handoffs transfer sole authority and only unanswered Asks in the current term keep a task waiting", async t => {
-  const { home } = localFixture(t);
+test("handoffs transfer sole authority and only unanswered Asks in the current term keep a task waiting", async () => {
+  const home = process.cwd();
   const owner = (epoch: number) => ({
     name: `handler-${epoch}`, workspace: home, session: "per-task" as const, terminalId: `t${epoch}`,
   });
-  const initial = createTaskRecord({ home, workspace: home, cwd: home, title: "Review", source: "cli", owner: owner(1) });
+  const initial = createTask({ workspace: home, cwd: home, title: "Review", source: "cli", owner: owner(1) });
   const action = fc.oneof(fc.constantFrom("handoff", "message", "ask"), fc.nat());
   await fc.assert(fc.property(fc.array(action, { minLength: 1, maxLength: 32 }), actions => {
     let task = initial, epoch = 1;

@@ -1,17 +1,18 @@
+import { isRecord } from "./types.js";
+import { boardTaskDir, contextPath } from "@herdr-bots/collab/paths";
 import { confirmCollabDelivery } from "@herdr-bots/bots/runner";
 import type { QueuedDelivery, TerminalReceipt } from "@herdr-bots/hc/delivery";
 import { currentTaskOwner, type TaskRecord } from "@herdr-bots/protocol/tasks";
-import { selectDeliveryBatch, type DeliveryCandidate } from "./delivery-batch.js";
+import { selectDeliveryBatch, type DeliveryCandidate } from "@herdr-bots/collab/delivery";
 import { listBoardItems, readBoardItem, writeBoardItem } from "./items.js";
 import { queuedDelivery, settleOutgoing, type Outgoing } from "./outbox.js";
-import { isRecord } from "./paths.js";
 import { boardTransaction, deliveryStatus, recordDeliveryBatch, settleDelivery } from "./sqlite.js";
 import { pendingEvents } from "./task-ack.js";
 import { digestDeliveryId, needsTaskDigest, reserveDigest, taskDigestRow, type DigestNotice } from "./task-context.js";
-import { contextPath, loadState } from "./task-context-storage.js";
+import { loadState } from "./task-context-storage.js";
 import { recordTaskWorkerReply } from "./task-workers.js";
 import { sendableEvent, withOwnerLock } from "./task-receipts.js";
-import { commitTask, readTaskOrNull, taskDirFor } from "./task-storage.js";
+import { commitTask, readTaskOrNull } from "./task-storage.js";
 
 const DIGEST_TITLE_LIMIT = 80;
 
@@ -52,7 +53,7 @@ function legacyIndex(home: string, row: Extract<Outgoing, { kind: "index" }>): D
   if (!input) return;
   const base = { ...row, eventId: input.eventId, ownerEpoch: task.ownerEpoch, status: "queued" as const,
     current: { ...task, target, active: false, pending: true } };
-  return input.kind === "TASK_FOLLOWUP" ? { ...base, kind: input.kind, taskDir: taskDirFor(home, task.id) }
+  return input.kind === "TASK_FOLLOWUP" ? { ...base, kind: input.kind, taskDir: boardTaskDir(home, task.id) }
     : { ...base, kind: input.kind };
 }
 
@@ -112,7 +113,7 @@ function candidate(home: string, row: Outgoing): DeliveryCandidate | "single" | 
   if (!event || !pending.has(event.id)) return;
   if (event.kind === "owner") return { ...base, kind: "TASK", eventId: event.id };
   if (row.legacy && active && !message.startsWith("[TASK_FOLLOWUP]")) return "single";
-  return { ...base, kind: "TASK_FOLLOWUP", taskDir: taskDirFor(home, task.id), eventId: event.id };
+  return { ...base, kind: "TASK_FOLLOWUP", taskDir: boardTaskDir(home, task.id), eventId: event.id };
 }
 
 export function canSendOutgoing(home: string, id: string, target: string, terminal?: Record<string, unknown>) {

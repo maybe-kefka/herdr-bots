@@ -1,9 +1,10 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { TaskStoreError } from "@herdr-bots/collab/errors";
 import {
   isRecord,
   createTaskAskEntryAsync, createTaskEntry, handlerSelection, doneTaskEntryAsync, followupTaskEntry, handoffTaskEntry, listTasks,
   readStoredTaskAttachment, readTask, readTaskContext, replyTaskEntryAsync, resolveTaskBinding,
-  retryTaskOwnerEntry, TaskStoreError, useTaskContext,
+  retryTaskOwnerEntry, useTaskContext,
   type TaskAttachmentUpload, type TaskLaunchExecutor, type TaskServiceContext,
 } from "../store/index.js";
 import { optionalStringField, parseAskBody, requireLocalCommand, stringField, stringListField } from "./command-input.js";
@@ -11,8 +12,9 @@ import type { TaskHandlerCatalogInput } from "@herdr-bots/protocol/task-handlers
 import {
   isStoredTaskAttachmentName, TASK_CREATE_BODY_LIMIT,
 } from "@herdr-bots/protocol/task-attachments";
+import { resolveTaskActor } from "@herdr-bots/collab/permissions";
 import {
-  isTaskId, resolveTaskActor, type TaskActor, type TaskActorResolution, type TaskRecord,
+  isTaskId, type TaskActor, type TaskActorResolution, type TaskRecord,
 } from "@herdr-bots/protocol/tasks";
 import { sessionTerminal, TranscriptStore } from "../store/transcript.js";
 import { readJsonBody, sendJson } from "./http.js";

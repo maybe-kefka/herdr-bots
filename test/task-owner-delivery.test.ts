@@ -7,7 +7,8 @@ import test, { type TestContext } from "node:test";
 import { pendingTerminalDeliveries, readTerminalDelivery } from "@herdr-bots/hc/delivery";
 import { OwnerNudges } from "@herdr-bots/board/server/liveness-owner";
 import { toTerminal } from "@herdr-bots/board/server/liveness-state";
-import { addUserFollowup, readTask, useTaskContext } from "@herdr-bots/board/store";
+import { addUserFollowup } from "@herdr-bots/collab/tasks";
+import { readTask, useTaskContext } from "@herdr-bots/board/store";
 import { callJson, localFixture, startServer } from "./support/task-handoff.ts";
 
 function fixture(t: TestContext) {

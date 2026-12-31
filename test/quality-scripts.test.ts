@@ -22,6 +22,20 @@ test("changed guides and distributed assets select their contract suites", t => 
   }
 });
 
+test("collab sources select architecture, standalone consumer, task and delivery regressions", t => {
+  const repo = repository(t);
+  const tests = [
+    "backend-architecture", "backend-architecture-packages", "board-outbox", "monorepo-bots-cli",
+    "property-invariants", "skill-bundle-entries", "task-delivery-batch", "task-digest", "task-handoff", "tasks",
+  ].map(name => `test/${name}.test.ts`);
+  for (const path of [...tests, "test/cli-cold-start.test.ts"]) repo.write(path, "");
+  const base = repo.baseline();
+  repo.write("packages/collab/src/delivery/batch.ts", "export {};");
+  const result = repo.run("test-changed", "--base", base, "--dry-run");
+  assert.equal(result.status, 0, result.output);
+  assert.deepEqual(result.stdout.trim().split("\n").slice(1), tests.sort());
+});
+
 test("changed tests skip a clean tree and documentation, and reject unknown bases", t => {
   const repo = repository(t);
   const base = repo.baseline();

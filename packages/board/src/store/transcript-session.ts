@@ -1,12 +1,12 @@
 import { createHash } from "node:crypto";
 import { isAbsolute } from "node:path";
+import { sameBoardHome } from "@herdr-bots/collab/paths";
 import {
   emptyTranscript, isUuidV4, TRANSCRIPT_MAX_LIMIT, truncateTranscriptText,
   type LocatedSession, type SessionObservability, type SessionTerminal,
 } from "@herdr-bots/bots/types";
 import { isInsidePath, readSessionFile, readSessionHead } from "@herdr-bots/bots/workspace";
 import { currentTaskOwner, isTaskId, type TaskRecord, type TaskRole } from "@herdr-bots/protocol/tasks";
-import { sameBoardHome } from "./paths.js";
 import { missingResidentLaunch, taskTrace } from "./task-trace.js";
 import { publicTranscript } from "./transcript-public.js";
 import type { BoardTranscript, BoardTranscriptEntry } from "./transcript-types.js";

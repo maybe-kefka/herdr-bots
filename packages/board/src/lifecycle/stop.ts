@@ -1,6 +1,7 @@
 // 看板停止与清理。
 import { existsSync, readFileSync, rmSync } from "node:fs";
-import { BOARD_TERMINAL_NAME, boardPaths, discoverBoard, findBoardHcTerminal, isPidAlive, postBoardJson, probeBoardHealth, readBoardServerInfo } from "../store/index.js";
+import { boardServicePaths } from "../client/paths.js";
+import { BOARD_TERMINAL_NAME, discoverBoard, findBoardHcTerminal, isPidAlive, postBoardJson, probeBoardHealth, readBoardServerInfo } from "../store/index.js";
 import { hcAvailable, hcRun, type HcExecOptions } from "@herdr-bots/hc/cli";
 import { discoveryOptions, resolveBoardOptions, sleep } from "./helpers.js";
 import { cleanupFinishedBoardTerminals } from "./background.js";
@@ -57,12 +58,12 @@ export async function stopBoard(options: BoardStartOptions): Promise<StopBoardRe
   const stopped = !alive;
   const local = readBoardServerInfo(info.home);
   if (local && local.pid === info.pid && local.token === info.token) {
-    rmSync(boardPaths(info.home).serverFile, { force: true });
-    removedServerFile = boardPaths(info.home).serverFile;
+    rmSync(boardServicePaths(info.home).serverFile, { force: true });
+    removedServerFile = boardServicePaths(info.home).serverFile;
   }
   cleanupStaleLock(info.home);
   if (home !== info.home) {
-    const stale = boardPaths(home).serverFile;
+    const stale = boardServicePaths(home).serverFile;
     if (existsSync(stale)) {
       rmSync(stale, { force: true });
       removedServerFile = stale;
@@ -96,7 +97,7 @@ export async function stopBoard(options: BoardStartOptions): Promise<StopBoardRe
 }
 
 function cleanupStaleLock(home: string): void {
-  const lockFile = boardPaths(home).lockFile;
+  const lockFile = boardServicePaths(home).lockFile;
   try {
     const holder = JSON.parse(readFileSync(lockFile, "utf8")) as { pid?: number; startedAt?: string };
     const started = holder.startedAt ? Date.parse(holder.startedAt) : 0;

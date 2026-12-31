@@ -1,9 +1,9 @@
+import { boardPaths, canonicalPath, isDirectory } from "@herdr-bots/collab/paths";
 import { loadConfig, resolveBoardConfig, listBotsWithErrors } from "../config/local-config.js";
 import type {
   TaskHandlerCatalogInput, TaskHandlerCatalogPayload, TaskHandlerEntry, TaskHandlerIssue, TaskHandlerSelection, TaskHandlerWorkspaceGroup,
 } from "@herdr-bots/protocol/task-handlers";
-import { boardPaths, canonicalPath, isDirectory } from "./paths.js";
-import { TaskStoreError } from "./task-store-error.js";
+import { TaskStoreError } from "@herdr-bots/collab/errors";
 import { WorkspaceRegistry } from "./workspaces.js";
 
 export type { TaskHandlerCatalogPayload, TaskHandlerEntry } from "@herdr-bots/protocol/task-handlers";

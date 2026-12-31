@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import ts from "typescript";
+import { unusedExports } from "../scripts/audit-exports.mjs";
 import { assertDomainImports } from "./support/backend-domains.ts";
 import { buildGraph, extractSpecifiers } from "./support/backend-graph.ts";
 
@@ -10,7 +11,7 @@ const ROOT = resolve(import.meta.dirname, "..");
 const graph = buildGraph(ROOT);
 const BOARD = "packages/board/src/";
 
-test("all six workspace packages participate in the acyclic source graph", () => {
+test("all seven workspace packages participate in the acyclic source graph", () => {
   for (const file of [
     "hc/src/index.ts",
     "protocol/src/index.ts",
@@ -24,8 +25,15 @@ test("all six workspace packages participate in the acyclic source graph", () =>
     "cli/src/index.ts",
     "cli/src/entry.ts",
     "cli/src/skill-manual.ts",
+    "collab/src/adapters/paths.ts",
+    "collab/src/delivery/batch.ts",
+    "collab/src/model/inputs.ts",
+    "collab/src/model/errors.ts",
+    "collab/src/task/permissions.ts",
+    "collab/src/task/transitions.ts",
     "board/src/entry.ts",
     "board/src/cli/index.ts",
+    "board/src/client/paths.ts",
     "board/src/runner/index.ts",
     "board/src/store/index.ts",
     "board/src/server/index.ts",
@@ -40,6 +48,26 @@ test("all six workspace packages participate in the acyclic source graph", () =>
   ]) {
     assert.ok(graph.edges.has(`packages/${file}`), `source graph missing ${file}`);
   }
+});
+
+test("Board consumes storage paths, file locks and task errors directly", () => {
+  for (const file of ["paths", "file-lock", "task-store-error"]) assert.equal(graph.edges.has(`${BOARD}store/${file}.ts`), false);
+});
+
+test("Task transitions, errors and permission checks have no legacy exports", async () => {
+  const board = await import("@herdr-bots/board/store");
+  const protocol = await import("@herdr-bots/protocol/tasks");
+  const tasks = await import("@herdr-bots/collab/tasks");
+  const permissions = await import("@herdr-bots/collab/permissions");
+  for (const key of [...Object.keys(tasks), "TaskStoreError", "appendTaskEvent"]) {
+    assert.ok(!(key in board), `Board still exports ${key}`);
+  }
+  for (const key of Object.keys(permissions)) assert.ok(!(key in protocol), `protocol still exports ${key}`);
+});
+
+test("collab exports are consumed by workspace code", () => {
+  const unused = unusedExports(graph.sources).filter(({ file }) => file.startsWith("packages/collab/"));
+  assert.deepEqual(unused, []);
 });
 
 test("the workspace build loads packages through public exports", () => {
@@ -83,6 +111,11 @@ test("local collaboration and Board client imports stay independent of Board ser
         assert.ok(externalAllowed, `${root} reaches external dependency ${specifier} via ${file}`);
       }
       assert.doesNotMatch(file, /^packages\/board\/src\/(?:lifecycle|server|tui)\//, `${root} reaches ${file}`);
+      if (entry === "board-client") {
+        assert.ok(!graph.externals.get(file)?.includes("node:sqlite"), `${root} loads SQLite via ${file}`);
+        assert.doesNotMatch(file, /^packages\/protocol\/src\/task/, `${root} reaches ${file}`);
+        if (file.startsWith("packages/collab/")) assert.equal(file, "packages/collab/src/adapters/paths.ts");
+      }
       if (!file.startsWith(store)) continue;
       const name = file.slice(store.length);
       assert.doesNotMatch(name, /^(?:index|assets|catalog|transcript.*)\.ts$/, `${root} reaches ${file}`);

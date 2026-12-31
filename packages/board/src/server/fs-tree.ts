@@ -1,10 +1,11 @@
 import { lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
+import { isInsideDir } from "@herdr-bots/collab/paths";
 import {
   compareFsEntries, type FsDirEntry, type FsFileEntry, type FsTreeEntry,
 } from "@herdr-bots/protocol/fs-tree";
 import {
-  assertPreviewFileLimit, classifyPreviewFile, isInsideDir, type PreviewFileClassification,
+  assertPreviewFileLimit, classifyPreviewFile, type PreviewFileClassification,
 } from "../store/index.js";
 
 // 受控工作区文件树与只读文件预览逻辑：注册根校验在路由层完成，这里只接受 canonical 工作区根路径。

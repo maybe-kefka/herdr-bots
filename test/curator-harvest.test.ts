@@ -8,7 +8,9 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test, { type TestContext } from "node:test";
-import { addUserFollowup, boardPaths, boardTransaction, createTaskRecord, migrateBoard, writeTask } from "@herdr-bots/board/store";
+import { boardPaths } from "@herdr-bots/collab/paths";
+import { addUserFollowup } from "@herdr-bots/collab/tasks";
+import { boardTransaction, createTaskRecord, migrateBoard, writeTask } from "@herdr-bots/board/store";
 
 const runtime = ".herdr-bots/runtime";
 const packageRoot = join(import.meta.dirname, "..");

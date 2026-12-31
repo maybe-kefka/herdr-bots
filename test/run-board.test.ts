@@ -6,7 +6,8 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { promisify } from "node:util";
-import { createTaskRecord, readTask, taskDirFor } from "@herdr-bots/board/store/collab";
+import { boardTaskDir } from "@herdr-bots/collab/paths";
+import { createTaskRecord, readTask } from "@herdr-bots/board/store/collab";
 import { buildLaunchPlan, initBot } from "@herdr-bots/board/runner";
 import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
 import { cleanEnv, fixture, startController } from "./support/board-server.ts";
@@ -138,7 +139,7 @@ test("a disconnected owner dispatches from the caller's task store into another 
   const caller = { ...env, HC_TERMINAL_ID: owner.terminalId };
   await assert.rejects(cli(["task", "run", ...args], { ...env, HC_TERMINAL_ID: "t456" }), /Task not found/);
   const plan = JSON.parse(await cli(["task", "run", "--preview", ...args], caller));
-  assert.equal(plan.childEnvVars.BOTS_TASK_DIR, taskDirFor(home, task.id));
+  assert.equal(plan.childEnvVars.BOTS_TASK_DIR, boardTaskDir(home, task.id));
   assert.equal(plan.childEnvVars.HERDR_BOTS_HOME, target);
   assert.deepEqual(readTask(home, task.id), task);
   const receipt = JSON.parse(await cli(["task", "run", ...args], caller));

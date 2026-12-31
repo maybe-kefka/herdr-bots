@@ -1,5 +1,6 @@
+import { isInsideDir } from "@herdr-bots/collab/paths";
 import type { BoardTerminalGroup, BoardTerminalView } from "@herdr-bots/protocol/terminal-types";
-import { isInsideDir, isRecord } from "../store/index.js";
+import { isRecord } from "../store/index.js";
 
 export function parseDimension(value: unknown): number | null {
   const numeric = typeof value === "number" ? value : typeof value === "string" && value.trim() ? Number(value) : NaN;

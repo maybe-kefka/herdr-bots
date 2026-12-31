@@ -6,9 +6,10 @@ import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
+import { boardServicePaths } from "@herdr-bots/board/client/paths";
+import { boardPaths, boardTaskDir, boardTaskFile, contextPath } from "@herdr-bots/collab/paths";
 import { buildLaunchPlan, initBot, prepareTaskWorkerDispatch, resolveLaunchTask, setupHome } from "@herdr-bots/board/runner";
-import { boardPaths, boardTaskFile, createTaskRecord, taskDirFor, useTaskContext } from "@herdr-bots/board/store";
-import { contextPath } from "@herdr-bots/board/store/task-context-storage";
+import { createTaskRecord, useTaskContext } from "@herdr-bots/board/store";
 import { createBoardServer } from "@herdr-bots/board/server";
 import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
 import { installFakeHc } from "./support/fake-hc.mjs";
@@ -216,8 +217,9 @@ test("Worker previews resolve a legacy Owner in the caller workspace without mig
   const { home } = fixture(t);
   const callerCwd = fixture(t).home;
   const task = residentTask(fixture(t).home);
-  const { database, serverFile } = boardPaths(callerCwd);
-  mkdirSync(taskDirFor(callerCwd, task.id), { recursive: true });
+  const { database } = boardPaths(callerCwd);
+  const { serverFile } = boardServicePaths(callerCwd);
+  mkdirSync(boardTaskDir(callerCwd, task.id), { recursive: true });
   writeFileSync(boardTaskFile(callerCwd, task.id), JSON.stringify(task));
   writeFileSync(serverFile, JSON.stringify({ home: callerCwd, pid: process.pid }));
   const selection = contextPath(callerCwd, "t15");
@@ -225,11 +227,11 @@ test("Worker previews resolve a legacy Owner in the caller workspace without mig
   writeFileSync(selection, JSON.stringify({ selection: { state: "active", taskId: task.id, ownerEpoch: task.ownerEpoch }, read: {} }));
   const before = snapshot(callerCwd);
   const env = { ...cleanEnv(), HC_TERMINAL_ID: "t15" };
-  const owner = { ...env, BOTS_TASK_ID: task.id, BOTS_TASK_DIR: taskDirFor(callerCwd, task.id) };
+  const owner = { ...env, BOTS_TASK_ID: task.id, BOTS_TASK_DIR: boardTaskDir(callerCwd, task.id) };
   assert.equal(resolveLaunchTask(home, { callerCwd, hostHome: null }, owner)?.taskId, task.id);
   const plan = await buildLaunchPlan("helper", { homeOpts: home, callerCwd, cwd: home, env, bg: true, board: false, taskId: task.id });
   assert.equal(plan.workerTaskHome, callerCwd);
-  assert.equal(plan.taskDir, taskDirFor(callerCwd, task.id));
+  assert.equal(plan.taskDir, boardTaskDir(callerCwd, task.id));
   assert.equal(resolveLaunchTask(home, { callerCwd, taskId: task.id, hostHome: null }, { HC_TERMINAL_ID: "other" })?.workerTaskHome, home);
   assert.equal(existsSync(boardPaths(home).dir), false);
   assert.throws(() => prepareTaskWorkerDispatch(plan, env), /Stop the running Board/);
@@ -241,7 +243,7 @@ test("a damaged candidate cannot override a verified host task with leftover JSO
   const { home } = fixture(t);
   const hostHome = fixture(t).home;
   const task = residentTask(hostHome);
-  mkdirSync(taskDirFor(home, task.id), { recursive: true });
+  mkdirSync(boardTaskDir(home, task.id), { recursive: true });
   writeFileSync(boardTaskFile(home, task.id), JSON.stringify(task));
   writeFileSync(boardPaths(home).database, "damaged");
   const before = snapshot(home);
@@ -254,11 +256,11 @@ test("a damaged candidate cannot override a verified host task with leftover JSO
 test("implicit Worker previews read committed selections from closed and live WAL stores without touching either", async t => {
   const { home } = fixture(t);
   const first = residentTask(home);
-  const env = { HC_TERMINAL_ID: "t15", BOTS_TASK_ID: first.id, BOTS_TASK_DIR: taskDirFor(home, first.id) };
+  const env = { HC_TERMINAL_ID: "t15", BOTS_TASK_ID: first.id, BOTS_TASK_DIR: boardTaskDir(home, first.id) };
   const preview = (expected: string) => {
     const before = snapshot(home);
     const plan = resolveLaunchTask(home, { callerCwd: home, hostHome: null }, env);
-    assert.equal(plan?.taskDir, taskDirFor(home, expected));
+    assert.equal(plan?.taskDir, boardTaskDir(home, expected));
     assert.deepEqual(snapshot(home), before);
   };
   await useTaskContext(home, "t15", first.id);
@@ -287,7 +289,7 @@ test("a checkpoint between preview copies cannot restore a previous resident sel
   try {
     writer.exec("PRAGMA user_version");
     await useTaskContext(home, "t15", second.id);
-    const env = { HC_TERMINAL_ID: "t15", BOTS_TASK_ID: first.id, BOTS_TASK_DIR: taskDirFor(home, first.id) };
+    const env = { HC_TERMINAL_ID: "t15", BOTS_TASK_ID: first.id, BOTS_TASK_DIR: boardTaskDir(home, first.id) };
     const preview = () => resolveLaunchTask(home, { callerCwd: home, hostHome: null }, env);
     t.mock.method(fs, "copyFileSync", (...args: Parameters<typeof copy>) => {
       copy(...args);

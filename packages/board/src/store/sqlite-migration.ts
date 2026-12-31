@@ -2,9 +2,10 @@ import { randomUUID } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
+import { boardPaths, isInsideDir } from "@herdr-bots/collab/paths";
+import { isRecord } from "./types.js";
 import { fingerprint, type scanLegacy } from "./legacy.js";
 import type { Table } from "./records.js";
-import { boardPaths, isInsideDir, isRecord } from "./paths.js";
 
 export type Migration = ReturnType<typeof scanLegacy>;
 

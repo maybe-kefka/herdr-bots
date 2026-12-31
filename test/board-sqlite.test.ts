@@ -4,13 +4,13 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync
 import { dirname, join, relative } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
+import { boardItemFile, boardPaths, boardTaskFile, boardTaskFilesDir, contextPath } from "@herdr-bots/collab/paths";
+import { addUserFollowup } from "@herdr-bots/collab/tasks";
 import {
-  addArtifact, addUserFollowup, boardArtifactFile, boardItemFile, boardPaths, boardTaskFile, boardTaskFilesDir,
-  boardTransaction, createBoardItem, createTaskRecord, enqueueDelivery, invalidateTaskContext, listArtifacts,
+  addArtifact, boardTransaction, createBoardItem, createTaskRecord, enqueueDelivery, invalidateTaskContext, listArtifacts,
   listBoardItems, listDeliveries, listTasks, migrateBoard, readBoardItem, readTask, readTaskContext, removeArtifact, saveBoardAnswers,
   useTaskContext, WorkspaceRegistry, withTaskLocks,
 } from "@herdr-bots/board/store";
-import { contextPath } from "@herdr-bots/board/store/task-context-storage";
 import { record } from "./support/board-server.ts";
 import { localFixture } from "./support/task-handoff.ts";
 
@@ -119,7 +119,8 @@ migrationTest("first open verifies and archives only migrated files, retaining a
   const answered = saveBoardAnswers(second, other.id, {}, { noSend: true });
   for (const item of [ask, answered]) put(boardItemFile(home, item.id), { ...item, home });
   const artifact = addArtifact({ home: second, name: "link", target: "https://example.org" }).artifact;
-  put(boardArtifactFile(home, artifact.id), artifact);
+  const artifactFile = join(boardPaths(home).artifactsDir, artifact.id + ".json");
+  put(artifactFile, artifact);
   const collection = join(dir, "artifacts.json");
   put(collection, [artifact, { ...artifact, id: "also" }, { id: "damaged" }]);
   const invalid = boardTaskFile(home, "wrong-id");
@@ -135,7 +136,7 @@ migrationTest("first open verifies and archives only migrated files, retaining a
   const backups = () => readdirSync(dir).filter(name => name.startsWith("legacy-json-backup-"));
   assert.equal(backups().length, 1);
   for (const path of [workspacesFile, lock, boardTaskFile(home, task.id), boardItemFile(home, ask.id),
-    boardArtifactFile(home, artifact.id), contextPath(home, "t1000")]) {
+    artifactFile, contextPath(home, "t1000")]) {
     assert.equal(existsSync(path), false);
     assert.ok(existsSync(join(dir, backups()[0], relative(dir, path))));
   }
@@ -445,7 +446,7 @@ test("changed metadata with the same identity stays unarchived across repeated m
   const { home } = localFixture(t);
   const artifact = addArtifact({ home, name: "stable", target: "https://example.org" }).artifact;
   const different = { ...artifact, title: "Conflict" };
-  const file = boardArtifactFile(home, artifact.id);
+  const file = join(boardPaths(home).artifactsDir, artifact.id + ".json");
   const collection = join(boardPaths(home).dir, "artifacts.json");
   put(file, different);
   put(collection, [different]);

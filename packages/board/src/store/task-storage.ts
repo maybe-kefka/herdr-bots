@@ -1,13 +1,12 @@
 import { chmodSync, mkdirSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
+import { boardTaskDir, boardTaskFile, boardTaskFilesDir } from "@herdr-bots/collab/paths";
 import { currentTaskOwner, isTaskId, TaskValidationError, type TaskRecord } from "@herdr-bots/protocol/tasks";
 import { validateTaskRecord } from "@herdr-bots/protocol/task-validation";
-import { boardTaskDir, boardTaskFile, boardTaskFilesDir } from "./paths.js";
 import { boardTransaction, readRecord, records, tryBoardTransaction, withTaskPreview, writeRecord, TaskPreviewBusyError, type PreviewReader } from "./sqlite.js";
 import { commitWithContextDetach } from "./task-context-storage.js";
-import { TaskStoreError } from "./task-store-error.js";
-export { TaskStoreError } from "./task-store-error.js";
+import { TaskStoreError } from "@herdr-bots/collab/errors";
 
 export function ensureTaskDir(home: string, id: string): string {
   if (!isTaskId(id)) throw new TaskStoreError(`Invalid task id "${id}"`, 400);
@@ -21,10 +20,6 @@ export function ensureTaskDir(home: string, id: string): string {
     } catch { /* permissions best-effort */ }
   }
   return dir;
-}
-
-export function taskDirFor(home: string, id: string): string {
-  return boardTaskDir(home, id);
 }
 
 export function readTaskOrNull(home: string, id: string, preview?: PreviewReader): TaskRecord | null {

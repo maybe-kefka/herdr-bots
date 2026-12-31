@@ -1,6 +1,7 @@
 // 看板前台服务启动、锁与终端标签管理。
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { boardPaths, discoverBoard, isPidAlive, isRecord, probeBoardHealth, probeBoardHealthSync, readBoardServerInfo, type BoardServerInfo } from "../store/index.js";
+import { boardServicePaths } from "../client/paths.js";
+import { discoverBoard, isPidAlive, isRecord, probeBoardHealth, probeBoardHealthSync, readBoardServerInfo, type BoardServerInfo } from "../store/index.js";
 import { hcAvailable, hcGetTerminal, hcRun } from "@herdr-bots/hc/cli";
 import type { SessionObservabilityProvider } from "../store/transcript.js";
 import type { BoardServerController } from "../server/index.js";
@@ -19,7 +20,7 @@ export interface ForegroundStartResult {
 }
 
 function acquireStartLock(home: string, host: string, port: number): (() => void) | null {
-  const paths = boardPaths(home);
+  const paths = boardServicePaths(home);
   for (let attempt = 0; attempt < 5; attempt++) {
     try {
       const payload = { pid: process.pid, host, port, startedAt: new Date().toISOString() };

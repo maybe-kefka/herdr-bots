@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
+import { planHandoffTaskRecord, reopenTaskRecord, resumeOwnerRecord } from "@herdr-bots/collab/tasks";
 import {
   answerBoardItemEntry, appendOwnerLaunchFailure, bindTaskWorker, closeTaskWorker, createTaskAskEntry, createTaskRecord,
-  doneTaskRecord, planHandoffTaskRecord, readTask, recordTaskWorker, recordTaskWorkerReply, reopenTaskRecord,
-  replyTaskRecord, resumeOwnerRecord, writeTask,
+  doneTaskRecord, readTask, recordTaskWorker, recordTaskWorkerReply,
+  replyTaskRecord, writeTask,
 } from "@herdr-bots/board/store";
-import { checkTaskPermission, resolveTaskActor, type TaskWorkerRole } from "@herdr-bots/protocol/tasks";
+import { checkTaskPermission, resolveTaskActor } from "@herdr-bots/collab/permissions";
+import type { TaskWorkerRole } from "@herdr-bots/protocol/tasks";
 import { fixture } from "./support/task-workers.ts";
 
 function workerTask(t: TestContext) {

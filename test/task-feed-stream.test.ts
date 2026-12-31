@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
 import test from "node:test";
+import { boardServicePaths } from "@herdr-bots/board/client/paths";
 import type { TaskRecord } from "@herdr-bots/protocol/tasks";
-import { boardPaths, createTaskRecord, planHandoffTaskRecord, readTask, writeTask } from "@herdr-bots/board/store";
+import { planHandoffTaskRecord } from "@herdr-bots/collab/tasks";
+import { createTaskRecord, readTask, writeTask } from "@herdr-bots/board/store";
 import { confirmTaskDelivery } from "@herdr-bots/board/store/task-delivery";
 import { openSse } from "./support/board-server.ts";
 import { callJson, localFixture, startServer } from "./support/task-handoff.ts";
@@ -82,7 +84,7 @@ test("one Task Feed stream observes queued follow-ups, independent holder receip
       assert.deepEqual(readTask(home, task.id), settled);
     }
     // Hide discovery in this temporary workspace so the packaged CLI commits directly to disk.
-    rmSync(boardPaths(home).serverFile);
+    rmSync(boardServicePaths(home).serverFile);
     const done = await cliOnline(["task", "done", "--result", "CLI finished", "--json"], ownerEnv(task));
     assert.equal(done.status, "done");
     await waitForTask(record => record.status === "done" && record.timeline.some(event =>

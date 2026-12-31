@@ -207,7 +207,7 @@ export class BoardServerRuntime extends BoardServerTerminalStreamRoutes implemen
       startedAt: this.startedAt,
       url: baseUrlFor(this.host, this.actualPort, this.publicUrl),
     };
-    atomicWriteJson(this.paths.serverFile, this.serverInfo, 0o600);
+    atomicWriteJson(this.servicePaths.serverFile, this.serverInfo, 0o600);
     if (this.hcEnabled) {
       const client = new HcFramedClient({
         env: this.env,
@@ -326,11 +326,11 @@ export class BoardServerRuntime extends BoardServerTerminalStreamRoutes implemen
     }
     const current = readBoardServerInfo(this.home);
     if (current && current.pid === process.pid && current.token === this.token) {
-      rmSync(this.paths.serverFile, { force: true });
+      rmSync(this.servicePaths.serverFile, { force: true });
     }
     try {
-      const lock = JSON.parse(readFileSync(this.paths.lockFile, "utf8")) as { pid?: number };
-      if (lock.pid === process.pid) rmSync(this.paths.lockFile, { force: true });
+      const lock = JSON.parse(readFileSync(this.servicePaths.lockFile, "utf8")) as { pid?: number };
+      if (lock.pid === process.pid) rmSync(this.servicePaths.lockFile, { force: true });
     } catch { /* no lock file */ }
     for (const hook of this.stopHooks.splice(0)) {
       try { hook(); } catch { /* cleanup best-effort */ }

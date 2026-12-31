@@ -822,7 +822,7 @@ test("HcFramedClient close sends CLOSE on open attach channels and escalates SIG
 
 test("no extra-runtime bridge references remain in source, tests, docs, or built artifacts", () => {
   const roots = [
-    ...["hc", "protocol", "bots", "cli", "board", "board-ui"].map(name => join(PACKAGE_ROOT, "packages", name, "src")),
+    ...["hc", "protocol", "bots", "cli", "collab", "board", "board-ui"].map(name => join(PACKAGE_ROOT, "packages", name, "src")),
     join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "board-chunks"),
     join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "chunks"),
     join(PACKAGE_ROOT, "test"),

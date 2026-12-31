@@ -1,7 +1,9 @@
 import { spawnSync } from "node:child_process";
+import { boardServicePaths, defaultBoardPort } from "../client/paths.js";
+import { readJsonFile } from "./io.js";
+import { sameBoardHome } from "@herdr-bots/collab/paths";
 import { DEFAULT_BOARD_HOST, resolveBoardHost, resolveBoardSettings } from "../config/board-config.js";
-import { boardPaths, defaultBoardPort, isRecord, readJsonFile, sameBoardHome } from "./paths.js";
-import type { BoardDiscovery, BoardServerInfo } from "./types.js";
+import { isRecord, type BoardDiscovery, type BoardServerInfo } from "./types.js";
 import { hcTerminalsByAnyLabel, hcGetTerminal, type HcExecOptions } from "@herdr-bots/hc/cli";
 
 export interface BoardDiscoveryOptions extends HcExecOptions {
@@ -15,8 +17,8 @@ export function hcBoardTerminals(options: HcExecOptions = {}) {
 }
 
 export function readBoardServerInfo(home: string): BoardServerInfo | null {
-  const raw = readJsonFile<Record<string, unknown>>(boardPaths(home).serverFile);
-  if (!raw || typeof raw.token !== "string" || typeof raw.pid !== "number" ||
+  const raw = readJsonFile(boardServicePaths(home).serverFile);
+  if (!isRecord(raw) || typeof raw.token !== "string" || typeof raw.pid !== "number" ||
       typeof raw.host !== "string" || typeof raw.port !== "number" ||
       typeof raw.home !== "string" || typeof raw.startedAt !== "string") {
     return null;
@@ -48,7 +50,7 @@ export function tokenUrlFor(info: BoardServerInfo, id?: string): string {
   return `${base}/?token=${encodeURIComponent(info.token)}${frag}`;
 }
 
-export { isPidAlive } from "./paths.js";
+export { isPidAlive } from "./io.js";
 
 function healthMatches(data: unknown, info: BoardServerInfo): boolean {
   if (!isRecord(data)) return false;
@@ -169,7 +171,7 @@ async function discoverViaDefaultPort(options: BoardDiscoveryOptions = {}): Prom
 
 export function discoverBoardSync(home: string, options: BoardDiscoveryOptions = {}): BoardDiscovery {
   options = resolveDiscoveryOptions(home, options);
-  const paths = boardPaths(home);
+  const paths = boardServicePaths(home);
   const local = readBoardServerInfo(home);
   if (local && probeBoardHealthSync(local)) {
     return { running: true, info: local, source: "workspace", hcTerminal: null };
@@ -197,7 +199,7 @@ export function discoverBoardSync(home: string, options: BoardDiscoveryOptions =
 
 export async function discoverBoard(home: string, options: BoardDiscoveryOptions = {}): Promise<BoardDiscovery> {
   options = resolveDiscoveryOptions(home, options);
-  const paths = boardPaths(home);
+  const paths = boardServicePaths(home);
   const local = readBoardServerInfo(home);
   if (local && await probeBoardHealth(local)) {
     return { running: true, info: local, source: "workspace", hcTerminal: null };

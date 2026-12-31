@@ -6,8 +6,7 @@ import {
   readTerminalDelivery, runTerminalDeliveryHolder, waitForTerminalDelivery,
   type QueuedDelivery, type TerminalReceipt,
 } from "@herdr-bots/hc/delivery";
-import type { BoardItem } from "./types.js";
-import { isRecord } from "./paths.js";
+import { isRecord, type BoardItem } from "./types.js";
 import { isTaskId } from "@herdr-bots/protocol/tasks";
 import {
   canDeliverTaskEvent, confirmTaskDelivery, infrastructureKind, prepareFollowups, type TaskDeliveryContext,

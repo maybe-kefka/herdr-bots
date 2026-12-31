@@ -4,9 +4,10 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, sym
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
+import { boardPaths, canonicalizeFiles } from "@herdr-bots/collab/paths";
 import { answersFromPairs, parseFieldSpec, validateAnswers, validateFields } from "@herdr-bots/protocol/fields";
 import {
-  boardPaths, canonicalizeFiles, createBoardItem, formatBoardReply, readBoardItem,
+  createBoardItem, formatBoardReply, readBoardItem,
   saveBoardAnswers, tokenUrlFor, tryDeliverBoardItem,
 } from "@herdr-bots/board/store";
 import { createBoardServer } from "@herdr-bots/board/server";

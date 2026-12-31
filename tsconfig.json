@@ -16,8 +16,9 @@
     { "path": "./packages/protocol" },
     { "path": "./packages/hc" },
     { "path": "./packages/bots" },
-    { "path": "./packages/cli" },
     { "path": "./packages/board-ui" },
+    { "path": "./packages/cli" },
+    { "path": "./packages/collab" },
     { "path": "./packages/board" }
   ]
 }

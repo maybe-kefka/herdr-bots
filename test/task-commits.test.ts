@@ -4,13 +4,16 @@ import { join } from "node:path";
 import { execFile } from "node:child_process";
 import test, { type TestContext } from "node:test";
 import { promisify } from "node:util";
+import { boardTaskDir } from "@herdr-bots/collab/paths";
+import { addUserFollowup, reopenTaskRecord, resumeOwnerRecord } from "@herdr-bots/collab/tasks";
+import { currentTaskOwner } from "@herdr-bots/protocol/tasks";
 import {
-  addUserFollowup, answerBoardItemEntry, appendOwnerLaunchFailure, bindTaskWorker, createTaskAskEntry, createTaskRecord,
-  currentTaskOwner, doneTaskRecord, followupTaskEntry, handoffTaskEntry, readTask, recordTaskWorkerReply,
-  reopenTaskRecord, replyTaskRecord, resumeOwnerRecord, taskDirFor, taskPromptText, writeTask,
+  answerBoardItemEntry, appendOwnerLaunchFailure, appendTaskTimeline, bindTaskWorker, createTaskAskEntry, createTaskRecord,
+  doneTaskRecord, followupTaskEntry, handoffTaskEntry, linkParentSubtask, readTask, recordTaskWorkerReply,
+  replyTaskRecord, taskPromptText, writeTask,
 } from "@herdr-bots/board/store";
 import { canDeliverTaskEvent, prepareFollowups } from "@herdr-bots/board/store/task-delivery";
-import { resolveTaskActor } from "@herdr-bots/protocol/tasks";
+import { resolveTaskActor } from "@herdr-bots/collab/permissions";
 import { localFixture } from "./support/task-handoff.ts";
 
 function fixture(t: TestContext) {
@@ -19,10 +22,10 @@ function fixture(t: TestContext) {
     home, title: "Shared task", workspace: home, cwd: home, source: "cli",
     owner: { name: "router", workspace: home, session: "per-task", terminalId: "t1000" },
   });
-  const queued = writeTask(home, { ...task, timeline: [...task.timeline, {
+  const queued = appendTaskTimeline(home, task, {
     id: "ev-pending", taskId: task.id, at: task.createdAt, kind: "message", channel: "user",
     text: "Continue", epoch: 1, terminalId: "t1000", delivery: "queued", deliveryId: "delivery-1",
-  }] });
+  });
   const run = (code: string) => promisify(execFile)(process.execPath, ["--input-type=module", "--eval", `
     import { confirmTaskDelivery } from "@herdr-bots/board/store/task-delivery";
     import * as store from "@herdr-bots/board/store";
@@ -39,6 +42,9 @@ function fixture(t: TestContext) {
 test("done preserves a receipt committed by a separate process after the Owner read the task", async t => {
   const fx = fixture(t);
   await fx.confirm();
+  const pending = fx.queued.timeline.find(event => event.id === "ev-pending");
+  assert.ok(pending);
+  appendTaskTimeline(fx.home, fx.queued, pending);
   doneTaskRecord({ home: fx.home, task: fx.queued, actorName: "router", text: "Finished" });
   const current = fx.read();
   assert.equal(current.status, "done");
@@ -65,7 +71,7 @@ test("reopening fences old sends while the matching batch receipt settles both e
   const queue = task.timeline.filter(event => event.kind === "message").map(event => ({
     id: event.deliveryId!, target,
     context: { ownerTaskId: task.id, eventId: event.id, ownerEpoch: task.ownerEpoch, target },
-    message: taskPromptText({ task, taskDir: taskDirFor(home, task.id), kind: "followup", eventId: event.id, message: event.text }),
+    message: taskPromptText({ task, taskDir: boardTaskDir(home, task.id), kind: "followup", eventId: event.id, message: event.text }),
   }));
   const batch = prepareFollowups(home, queue);
   assert.ok(batch);
@@ -170,6 +176,7 @@ test("independent child creation preserves both links and exactly one event per 
   assert.deepEqual([...parent.subtasks].sort(), ids);
   assert.deepEqual(parent.timeline.filter(event => event.kind === "subtask").map(event => event.childTaskId).sort(), ids);
   for (const id of ids) assert.equal(readTask(fx.home, id).parentTaskId, parent.id);
+  assert.deepEqual(linkParentSubtask(fx.home, parent, readTask(fx.home, ids[0])), parent);
   assert.throws(() => createTaskRecord({
     home: fx.home, id: parent.id, title: "Duplicate", workspace: fx.home, cwd: fx.home, source: "cli",
     owner: { name: "router", workspace: fx.home, session: "per-task" },

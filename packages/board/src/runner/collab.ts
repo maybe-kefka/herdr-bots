@@ -1,4 +1,5 @@
-import { inspectTaskWorker, newEventId, taskWorkerContextFromEnv } from "../store/collab.js";
+import { newEventId } from "@herdr-bots/collab/tasks";
+import { inspectTaskWorker, taskWorkerContextFromEnv } from "../store/collab.js";
 import {
   executeReply as reply, executeSend as send, type ReplyOptions, type ReplyReceipt, type SendOptions, type SendReceipt,
 } from "@herdr-bots/bots/runner";

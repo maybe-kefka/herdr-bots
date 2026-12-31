@@ -55,6 +55,16 @@ async function bundleCommand(project, name, chunks) {
     ? /(?:^|[\/_.-])(?:board|tasks?|asks?|inbox|artifacts?|liveness|server|tui|pi-tui|preact|@xterm|marked|@?tailwindcss)(?:[\/_.-]|$)/i
     : /^packages\/cli\//;
   const violations = inputs.filter(path => forbidden.test(path.replaceAll("\\", "/")));
+  if (name === "bots") {
+    const collab = /(?:^|\/)(?:packages|@herdr-bots)\/collab(?:\/|$)/;
+    for (const path of inputs) {
+      if (collab.test(path.replaceAll("\\", "/"))) violations.push(path);
+      for (const edge of bundle.metafile.inputs[path].imports) {
+        const specifier = edge.original ?? edge.path;
+        if (collab.test(specifier)) violations.push(`${path} imports ${specifier}`);
+      }
+    }
+  }
   if (violations.length) throw new Error(`Forbidden ${name}.mjs inputs:\n${violations.join("\n")}`);
   writeFileSync(resolve(dist, "skill-metafile.json"), JSON.stringify(bundle.metafile, null, 2) + "\n");
   console.log(`${name}.mjs: ${inputs.length} inputs, 0 forbidden (packages/${project}/dist/skill-metafile.json)`);

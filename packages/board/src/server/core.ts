@@ -1,14 +1,17 @@
 import { randomBytes } from "node:crypto";
 import { resolve } from "node:path";
+import { boardServicePaths } from "../client/paths.js";
+import { boardPaths, sameBoardHome } from "@herdr-bots/collab/paths";
 import { loadConfig, resolveBoardConfig } from "../config/local-config.js";
 import type { ChildProcess } from "node:child_process";
 import type { Server, IncomingMessage, ServerResponse } from "node:http";
 import { DEFAULT_BOARD_HOST, DEFAULT_BOARD_PORT } from "../config/board-config.js";
 import { hcRun, type HcExecOptions } from "@herdr-bots/hc/cli";
 import type { HcFramedClient } from "@herdr-bots/hc";
+import type { TaskRecord } from "@herdr-bots/protocol/tasks";
 import {
-  baseUrlFor, boardPaths, isPidAlive, isRecord, listBoardItems, publishDeliveries, sameBoardHome, tryDeliverBoardItem,
-  WorkspaceRegistry, type BoardItem, type BoardServerInfo, type RegisterWorkspaceResult, type TaskRecord,
+  baseUrlFor, isPidAlive, isRecord, listBoardItems, publishDeliveries, tryDeliverBoardItem,
+  WorkspaceRegistry, type BoardItem, type BoardServerInfo, type RegisterWorkspaceResult,
 } from "../store/index.js";
 import type { BoardWorkspacesPayload } from "@herdr-bots/protocol/catalog";
 import type { BoardSessionLease, BoardLifecycleSnapshot, CreateBoardServerOptions, InteractiveTerminalSession, TerminalStreamSession } from "./types.js";
@@ -37,6 +40,7 @@ export abstract class BoardServerCore {
   protected readonly sessions: Map<string, BoardSessionLease>;
   protected sessionSweep: NodeJS.Timeout | null;
   protected readonly paths: ReturnType<typeof boardPaths>;
+  protected readonly servicePaths: ReturnType<typeof boardServicePaths>;
   protected readonly token: string;
   protected readonly startedAt: string;
   protected actualPort: number;
@@ -92,6 +96,7 @@ export abstract class BoardServerCore {
     this.sessions = new Map();
     this.sessionSweep = null;
     this.paths = boardPaths(this.home);
+    this.servicePaths = boardServicePaths(this.home);
     let configuredDefault: string | null = null;
     if (options.defaultWorkspace !== undefined) {
       configuredDefault = options.defaultWorkspace;

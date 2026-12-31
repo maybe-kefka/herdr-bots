@@ -31,7 +31,7 @@ Ask、Task、`reply`/`send` 共用 `packages/hc` 目标 FIFO。Board 状态与�
 | `packages/board-ui/src/` | FSD Preact，`test/board-ui-architecture.test.ts` 检查层序与 Tailwind 入口。 |
 | `assets/`、`skills/herdr-bots/` | 资产源 `assets/`。手写 `SKILL.md`/`references/`，生成 `scripts/**`、`package.json`。 |
 
-`packages/hc`、`packages/protocol` 独立。`scripts/bundle-skill.mjs` 离线分两次打包，编排入口禁引看板。根依赖 4 项。`packages/bots/src/runner/launchers.ts` 生成 shim。
+`packages/hc`、`packages/protocol` 独立。`scripts/bundle-skill.mjs` 离线打包，编排禁引看板与 `packages/collab`。根依赖 4 项。`packages/bots/src/runner/launchers.ts` 生成 shim。
 
 ## 分发包一致性与改动联动
 
@@ -43,7 +43,7 @@ Ask、Task、`reply`/`send` 共用 `packages/hc` 目标 FIFO。Board 状态与�
 
 ## 开发与验证标准
 
-六包 DAG、500 行上限与独立打包见 `test/backend-architecture.test.ts`、`test/monorepo-bots-cli.test.ts`。
+七包 DAG、500 行上限与独立打包见 `test/backend-architecture.test.ts`、`test/monorepo-bots-cli.test.ts`。
 
 Node.js `>= 22.19`，`node:test` + TS ESM。TUI、前端、质量工具仅 `devDependencies`。门禁用 `npm run`。
 

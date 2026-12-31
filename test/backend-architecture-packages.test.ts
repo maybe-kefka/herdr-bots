@@ -14,7 +14,7 @@ function fixture(t: TestContext) {
     writeFileSync(join(root, file), source);
   }
   write("package.json", JSON.stringify({ workspaces: ["packages/*"] }));
-  for (const name of ["hc", "protocol", "bots", "cli", "board", "board-ui"]) {
+  for (const name of ["hc", "protocol", "bots", "cli", "collab", "board", "board-ui"]) {
     write(`packages/${name}/package.json`, JSON.stringify({
       name: `@herdr-bots/${name}`,
       exports: {
@@ -147,6 +147,17 @@ test("migrated modules keep their domain restrictions across public entries", t 
   assert.doesNotThrow(() => check("packages/bots/src/runner/plan.ts"));
   assert.throws(() => check(command), /sibling command/);
   assert.throws(() => check(workspace), /must not import.*runner/);
+});
+
+test("collab rules keep adapters out of domain logic and task decisions out of the passive client", () => {
+  const paths = "packages/collab/src/adapters/paths.ts";
+  const task = "packages/collab/src/task/owner.ts";
+  const client = "packages/board/src/client/paths.ts";
+  assert.doesNotThrow(() => assertDomainImports(client, [paths]));
+  assert.throws(() => assertDomainImports(client, [task]), /must not import.*collab\/task/);
+  for (const file of [task, "packages/collab/src/model/inputs.ts", "packages/collab/src/delivery/batch.ts"]) {
+    assert.throws(() => assertDomainImports(file, [paths]), /must not import.*collab\/adapters/);
+  }
 });
 
 test("Board TUI reads through the store and rejects direct or re-exported server internals", t => {
@@ -286,6 +297,13 @@ for (const [file, source, error] of [
   ["packages/cli/src/private.ts", 'import("@herdr-bots/board/public");', /package boundary/],
   ["packages/board/src/private.ts", 'import type { Detail } from "@herdr-bots/cli/public";', /package boundary/],
   ["packages/board/src/private.ts", 'import(`@herdr-bots/cli`);', /package boundary/],
+  ["packages/collab/src/private.ts", 'import type { Detail } from "@herdr-bots/board/public";', /package boundary/],
+  ["packages/collab/src/private.ts", 'import("@herdr-bots/cli");', /package boundary/],
+  ["packages/collab/src/private.ts", 'export * from "@herdr-bots/board-ui";', /package boundary/],
+  ["packages/board/src/private.ts", 'import "@herdr-bots/collab/dist/detail.js";', /not exported/],
+  ["packages/bots/src/private.ts", 'import type { Detail } from "@herdr-bots/collab/public";', /package boundary/],
+  ["packages/cli/src/private.ts", 'import("@herdr-bots/collab");', /package boundary/],
+  ["packages/board-ui/src/view.tsx", 'export * from "@herdr-bots/collab";', /package boundary/],
   ["packages/board/src/private.ts", 'require("@herdr-bots/board-ui");', /package boundary/],
   ["packages/board/src/private.ts", 'import("@herdr-bots/" + name);', /literal/],
   ["packages/bots/src/private.ts", 'require("@herdr-bots/board-ui");', /package boundary/],

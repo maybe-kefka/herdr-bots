@@ -1,17 +1,11 @@
-import { createHash } from "node:crypto";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, resolve } from "node:path";
+import { contextPath } from "@herdr-bots/collab/paths";
 import { currentTaskOwner, type TaskRecord } from "@herdr-bots/protocol/tasks";
-import { boardPaths } from "./paths.js";
 import { validState, type TerminalState } from "./records.js";
 import { boardTransaction, readRecord, writeRecord, type PreviewReader } from "./sqlite.js";
-import { TaskStoreError } from "./task-store-error.js";
+import { TaskStoreError } from "@herdr-bots/collab/errors";
 
 export { validState, type TaskContext, type TerminalState } from "./records.js";
-
-export function contextPath(home: string, terminalId: string): string {
-  const key = createHash("sha256").update(terminalId).digest("hex");
-  return join(boardPaths(home).dir, "task-contexts", `${key}.json`);
-}
 
 // Keep the existing path-based interface and the legacy hash of each terminal.
 function contextHome(file: string): string {

@@ -1,9 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {
-  assignWorker, createTaskRecord, finishTask, invalidateTaskContext, openTaskAsk, ownerLaunchFailure,
-  planHandoffTaskRecord, useTaskContext, writeTask,
-} from "@herdr-bots/board/store";
+import { assignWorker, finishTask, openTaskAsk, ownerLaunchFailure, planHandoffTaskRecord } from "@herdr-bots/collab/tasks";
+import { createTaskRecord, invalidateTaskContext, useTaskContext, writeTask } from "@herdr-bots/board/store";
 import { records, waitFor } from "./support/board-server.ts";
 import { createOfflineUi, waitFor as waitForUi } from "./support/offline-ui-harness.mjs";
 import { api } from "./support/task-feed-ui.ts";

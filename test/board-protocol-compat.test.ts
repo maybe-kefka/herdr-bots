@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as protocol from "@herdr-bots/protocol";
-import { TaskValidationError, validateTaskRecord } from "@herdr-bots/board/store";
+import { TaskValidationError } from "@herdr-bots/protocol/tasks";
+import { validateTaskRecord } from "@herdr-bots/protocol/task-validation";
 import { answersFromPairs, parseFieldSpec } from "@herdr-bots/protocol/fields";
 
-test("Board and protocol callers can catch each other's task validation errors", () => {
+test("protocol root and task subpaths share the same validation error", () => {
   const invalid = { id: "bad/id" };
   assert.throws(() => protocol.validateTaskRecord(invalid), TaskValidationError);
   assert.throws(() => validateTaskRecord(invalid), protocol.TaskValidationError);

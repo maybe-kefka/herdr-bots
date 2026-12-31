@@ -1,14 +1,16 @@
 import { randomInt } from "node:crypto";
 import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { boardTaskDir, boardTaskFilesDir, isInsideDir } from "@herdr-bots/collab/paths";
+import { isRecord } from "./types.js";
 import {
   buildTaskAttachmentStorageName, inferTaskAttachmentMime, MAX_TASK_ATTACHMENTS,
   MAX_TASK_ATTACHMENTS_TOTAL_BYTES, MAX_TASK_ATTACHMENT_BYTES, validateTaskAttachmentMeta,
   validateTaskAttachmentSize, type TaskAttachmentMime,
 } from "@herdr-bots/protocol/task-attachments";
 import { isTaskId, type TaskMessageAttachment } from "@herdr-bots/protocol/tasks";
-import { readTask, TaskStoreError } from "./tasks.js";
-import { boardTaskDir, boardTaskFilesDir, isInsideDir, isRecord } from "./paths.js";
+import { readTask } from "./task-storage.js";
+import { TaskStoreError } from "@herdr-bots/collab/errors";
 
 export interface TaskAttachmentUpload {
   readonly name: string;

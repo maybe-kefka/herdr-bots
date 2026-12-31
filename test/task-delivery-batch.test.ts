@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { selectDeliveryBatch, type DeliveryCandidate } from "@herdr-bots/board/store/task-delivery";
+import { selectDeliveryBatch, type DeliveryCandidate } from "@herdr-bots/collab/delivery";
 
 const current = {
   id: "task-a", title: "Alpha", ownerEpoch: 2, target: "t1000", status: "working", active: true, pending: true,
@@ -20,6 +20,11 @@ const result = {
 } as const;
 
 test("mixed input preserves each original header, attachment and sender in FIFO order", () => {
+  const second = { ...reply, id: "d4", eventId: "e4", message: "[BOARD_REPLY] id=ask-2\nDeclined" };
+  assert.deepEqual(selectDeliveryBatch([reply, second]), {
+    kind: "send", count: 2,
+    message: `[BATCH] task_id=task-a | batch_size=2\n\n${reply.message}\n\n${second.message}`,
+  });
   const other = { ...reply, taskId: "task-b", current: { ...current, id: "task-b" }, message: "private" };
   assert.deepEqual(selectDeliveryBatch([reply, followup, result, other, reply]), {
     kind: "send", count: 3,
@@ -39,6 +44,16 @@ test("consecutive follow-ups compact only the common header and stop at a mismat
       "notes.txt: /tasks/a/files/notes.txt\n\nevent_id=e4 | resume_event_id=r4 | Continue",
   });
   assert.equal(selectDeliveryBatch([{ ...next, taskDir: "/tasks/b" }]), undefined);
+  const relocated = { ...next, taskDir: "/new/tasks/a", message: next.message.replace("/tasks/a", "/new/tasks/a") };
+  const assignment = {
+    ...next, kind: "TASK", message: "[TASK] | task=task-a | task_dir=/tasks/a | event_id=e4 | Alpha | Alpha",
+  } as const;
+  for (const item of [relocated, assignment]) {
+    assert.deepEqual(selectDeliveryBatch([followup, item]), {
+      kind: "send", count: 2,
+      message: `[BATCH] task_id=task-a | batch_size=2\n\n${followup.message}\n\n${item.message}`,
+    });
+  }
   assert.deepEqual(selectDeliveryBatch([followup, next, result]), {
     kind: "send", count: 3,
     message: `[BATCH] task_id=task-a | batch_size=3\n\n${followup.message}\n\n${next.message}\n\n${result.message}`,
@@ -88,6 +103,8 @@ test("only a live, pending attempt at the front of the same terminal lane can jo
     assert.equal(selectDeliveryBatch([item, reply]), undefined);
     assert.deepEqual(selectDeliveryBatch([reply, item, reply]), single);
   }
+  const nextEpoch = { ...result, ownerEpoch: 3, current: { ...current, ownerEpoch: 3 } };
+  assert.deepEqual(selectDeliveryBatch([reply, nextEpoch, followup]), single);
   const other = { ...reply, target: "t2000", current: { ...current, target: "t2000" } };
   assert.deepEqual(selectDeliveryBatch([reply, other, reply]), single);
 });

@@ -15,15 +15,29 @@ const ALLOWED_DOMAINS: Record<string, readonly string[]> = {
   bots: ["adapters", "config", "runner", "tools", "types", "workspace"],
   cli: ["commands", "workspace"],
   entry: ["cli", "config"],
+  "collab/model": [],
+  "collab/task": ["collab/model"],
+  "collab/delivery": ["collab/model"],
+  "collab/adapters": ["collab/model"],
   "board/types": [],
   "board/config": ["board/types"],
   "board/workspace": ["board/config", "board/types"],
-  "board/store": ["board/config", "board/types", "board/workspace"],
-  "board/server": ["board/store", "board/config", "board/types"],
-  "board/tui": ["board/store", "board/config", "board/types"],
-  "board/lifecycle": ["board/server", "board/store", "board/tui", "board/config", "board/types", "board/workspace"],
-  "board/runner": ["board/store", "board/config", "board/types", "board/workspace"],
-  "board/cli": ["board/lifecycle", "board/store", "board/tui", "board/config", "board/runner", "board/types", "board/workspace"],
+  "board/client": ["board/config", "collab/adapters"],
+  "board/store": [
+    "board/config", "board/types", "board/workspace", "board/client",
+    "collab/model", "collab/task", "collab/delivery", "collab/adapters",
+  ],
+  "board/server": [
+    "board/store", "board/config", "board/types", "board/client", "collab/model", "collab/task", "collab/adapters",
+  ],
+  "board/tui": ["board/store", "board/config", "board/types", "collab/adapters"],
+  "board/lifecycle": [
+    "board/server", "board/store", "board/tui", "board/config", "board/types", "board/workspace", "board/client", "collab/adapters",
+  ],
+  "board/runner": ["board/store", "board/config", "board/types", "board/workspace", "collab/task", "collab/adapters"],
+  "board/cli": [
+    "board/lifecycle", "board/store", "board/tui", "board/config", "board/runner", "board/types", "board/workspace", "collab/adapters",
+  ],
   "board/index": ["board/cli", "board/config", "board/store"],
   "board/entry": ["board/cli", "board/config", "board/runner", "board/store"],
 };
@@ -32,7 +46,7 @@ function domainOf(file: string): string {
   const [, owner, , part] = file.split("/");
   if (owner === "hc" || owner === "protocol") return owner;
   const domain = part.replace(/\.ts$/, "");
-  if (owner === "board") return `board/${domain}`;
+  if (owner === "board" || owner === "collab") return `${owner}/${domain}`;
   if (domain === "index") return owner;
   if (domain === "observability") return "adapters";
   if (domain === "cli-helpers" || domain === "skill-manual") return "workspace";
@@ -47,6 +61,7 @@ export function assertDomainImports(file: string, targets: string[]): void {
     const targetDomain = domainOf(target);
     if (targetDomain === "protocol") continue;
     if (sourceDomain !== "board/tui" && targetDomain === "hc") continue;
+    if (sourceDomain === "collab/adapters" && target.startsWith("packages/bots/")) continue;
     if (sourceDomain.startsWith("board/") && sourceDomain !== "board/tui" && target.startsWith("packages/bots/")) continue;
     if (file.startsWith("packages/cli/src/") && targetDomain === "bots") continue;
     if (sourceDomain === "commands" && targetDomain === "commands" && !file.endsWith("/commands/index.ts")) {

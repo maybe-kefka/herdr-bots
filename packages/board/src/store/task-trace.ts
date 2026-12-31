@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
+import { sameBoardHome } from "@herdr-bots/collab/paths";
 import { isTaskId, type TaskRecord, type TaskRole, type TaskTraceNode } from "@herdr-bots/protocol/tasks";
-import { sameBoardHome } from "./paths.js";
 
 function matchesRoot(task: TaskRecord, role: TaskRole, node: TaskTraceNode) {
   if (node.kind !== "agent" || node.terminalId !== role.terminalId || !node.home || !node.launchId) return false;

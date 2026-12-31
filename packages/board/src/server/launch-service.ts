@@ -1,8 +1,9 @@
 import { execFile } from "node:child_process";
 import { realpathSync, statSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
+import { isInsideDir } from "@herdr-bots/collab/paths";
 import {
-  catalogCliEnv, collectWorkspaceCatalog, isInsideDir, isRecord,
+  catalogCliEnv, collectWorkspaceCatalog, isRecord,
   type BoardCatalogExecutor,
 } from "../store/index.js";
 import type { QuickLaunchPreviewResult, QuickLaunchReceipt } from "@herdr-bots/protocol/launch";

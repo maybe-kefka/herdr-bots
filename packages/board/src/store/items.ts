@@ -1,3 +1,4 @@
+import { boardItemFile, canonicalizeFiles } from "@herdr-bots/collab/paths";
 import type { TerminalReceipt } from "@herdr-bots/hc/delivery";
 import { randomBytes } from "node:crypto";
 import { readFileSync, realpathSync, statSync } from "node:fs";
@@ -5,7 +6,6 @@ import { extname, resolve } from "node:path";
 import {
   BOARD_IMAGE_PREVIEW_LIMIT, BOARD_PREVIEW_LIMIT, type BoardField, type BoardItem,
 } from "./types.js";
-import { boardItemFile, canonicalizeFiles } from "./paths.js";
 import { boardTransaction, enqueueDelivery, readRecord, records, writeRecord } from "./sqlite.js";
 import { validItem } from "./command-response.js";
 import { validateAnswers, validateFields } from "@herdr-bots/protocol/fields";

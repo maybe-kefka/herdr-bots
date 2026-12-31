@@ -3,11 +3,14 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import test, { type TestContext } from "node:test";
+import { acquireFileLock } from "@herdr-bots/hc/delivery";
+import { boardItemDeliveryLock } from "@herdr-bots/collab/paths";
 import { BoardLivenessEngine } from "@herdr-bots/board/server/liveness";
+import { planHandoffTaskRecord } from "@herdr-bots/collab/tasks";
 import {
-  acquireFileLock, answerBoardItemEntry, bindTaskWorker, boardItemDeliveryLock, createTaskAskEntry, followupTaskEntry,
+  answerBoardItemEntry, bindTaskWorker, createTaskAskEntry, followupTaskEntry,
   listBoardItems, listDeliveries, pendingEvents,
-  planHandoffTaskRecord, readBoardItem, readTask, readTaskContext, tryDeliverBoardItem, useTaskContext, writeTask,
+  readBoardItem, readTask, readTaskContext, tryDeliverBoardItem, useTaskContext, writeTask,
 } from "@herdr-bots/board/store";
 import { fixture } from "./support/task-workers.ts";
 import { waitFor } from "./support/board-server.ts";

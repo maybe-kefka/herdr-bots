@@ -2,10 +2,11 @@ import { execFile } from "node:child_process";
 import { readdirSync, realpathSync, statSync } from "node:fs";
 import type { Dirent } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
+import { canonicalPath } from "@herdr-bots/collab/paths";
+import { isRecord } from "./types.js";
 import { loadConfig } from "../config/local-config.js";
 import { runtimeEntries } from "../config/runtime-entries.js";
 import { SPAWN_TEAM_REF_RE, parseTaskHandler } from "@herdr-bots/bots/workspace";
-import { canonicalPath, isRecord } from "./paths.js";
 import { catalogCliEnv } from "./cli-env.js";
 
 export { catalogCliEnv } from "./cli-env.js";

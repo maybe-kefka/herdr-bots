@@ -7,7 +7,8 @@ import type { BoardTerminalView } from "@herdr-bots/protocol/terminal-types";
 import {
   activeTaskWorkers, currentTaskOwner, isTaskTerminalOutputVisible, type TaskRecord, type TaskWorkerRole,
 } from "@herdr-bots/protocol/tasks";
-import { alreadyRecordedFailure, appendOwnerLaunchFailure, archiveWorkers, isRecord, listTasks } from "../store/index.js";
+import { archiveWorkers, canRecordOwnerFailure } from "@herdr-bots/collab/tasks";
+import { appendOwnerLaunchFailure, isRecord, listTasks } from "../store/index.js";
 
 const WORKER_LAUNCH_GRACE_MS = 2000;
 
@@ -117,7 +118,7 @@ export async function syncTaskOwnerDeliveries(options: {
     const deliveryFailed = view.labels.delivery === "failed";
     const nonZeroExit = view.state === "finished" && view.exitCode !== null && view.exitCode !== 0;
     if (!deliveryFailed && !nonZeroExit) continue;
-    if (alreadyRecordedFailure(task, owner.epoch, owner.terminalId)) continue;
+    if (!canRecordOwnerFailure(task, owner.terminalId)) continue;
     const terminalId = owner.terminalId;
     const key = JSON.stringify([task.id, owner.epoch, terminalId]);
     if (options.pending.has(key)) continue;

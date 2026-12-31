@@ -2,9 +2,10 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import test, { type TestContext } from "node:test";
+import { boardItemFile, boardPaths, boardTaskFile, boardTaskFilesDir } from "@herdr-bots/collab/paths";
 import { readTerminalDelivery } from "@herdr-bots/hc/delivery";
 import {
-  atomicWriteJson, boardItemFile, boardPaths, boardTaskFile, boardTaskFilesDir, boardTransaction,
+  atomicWriteJson, boardTransaction,
   createBoardItem, createTaskRecord, enqueueDelivery, listDeliveries, readBoardItem, readBoardServerInfo,
 } from "@herdr-bots/board/store";
 import { currentTaskOwner, taskWorkers } from "@herdr-bots/protocol/tasks";

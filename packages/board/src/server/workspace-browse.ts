@@ -1,10 +1,10 @@
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, parse, resolve } from "node:path";
+import { sameBoardHome } from "@herdr-bots/collab/paths";
 import type {
   WorkspaceBrowseEntry, WorkspaceBrowsePayload, WorkspaceBrowseRoot,
 } from "@herdr-bots/protocol/catalog";
-import { sameBoardHome } from "../store/index.js";
 
 const MAX_BROWSE_ENTRIES = 250;
 const SKIP_CHILD_PROBE = new Set(["node_modules", ".git"]);

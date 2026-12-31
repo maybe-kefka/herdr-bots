@@ -1,10 +1,10 @@
 import { setTimeout as delay } from "node:timers/promises";
-import type { TerminalReceipt } from "@herdr-bots/hc/delivery";
+import { boardTaskFile } from "@herdr-bots/collab/paths";
+import { acquireFileLock, type TerminalReceipt } from "@herdr-bots/hc/delivery";
 import { currentTaskOwner, isTaskId, type TaskRecord } from "@herdr-bots/protocol/tasks";
-import { acquireFileLock } from "./file-lock.js";
 import { invalidateTaskContext } from "./task-context.js";
-import { commitTask } from "./task-storage.js";
-import { readTask, taskStorePath, TaskStoreError } from "./tasks.js";
+import { commitTask, readTask } from "./task-storage.js";
+import { TaskStoreError } from "@herdr-bots/collab/errors";
 
 const OWNER_LOCK_TIMEOUT_MS = 45_000;
 const OWNER_LOCK_RETRY_MS = 25;
@@ -19,7 +19,7 @@ export function targetId(target: OwnerTarget): string {
 export async function withOwnerLock<T>(home: string, target: OwnerTarget, change: (task: TaskRecord) => T | Promise<T>): Promise<T> {
   const taskId = targetId(target);
   if (!isTaskId(taskId)) throw new TaskStoreError(`Task not found: ${taskId}`, 404);
-  const path = `${taskStorePath(home, taskId)}.owner.lock`;
+  const path = `${boardTaskFile(home, taskId)}.owner.lock`;
   const deadline = Date.now() + OWNER_LOCK_TIMEOUT_MS;
   for (;;) {
     const release = acquireFileLock(path);

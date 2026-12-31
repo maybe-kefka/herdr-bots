@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { isBuiltin } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -38,12 +39,19 @@ test("production metafiles cover both shipped entries with disjoint chunks and z
     }
     const inputs = Object.keys(meta.inputs);
     if (name === "bots") {
-      assert.ok(inputs.some(path => path.startsWith("packages/bots/dist/")));
+      assert.ok(inputs.includes("packages/bots/dist/runner/collab-core.js"));
+      for (const info of [...Object.values(meta.inputs), ...Object.values(meta.outputs)]) {
+        for (const edge of info.imports) {
+          if (edge.external) assert.ok(isBuiltin(edge.path), edge.path);
+        }
+      }
       for (const path of inputs) {
+        assert.doesNotMatch(path, /(?:^|\/)(?:packages|@herdr-bots)\/collab(?:\/|$)/);
         assert.doesNotMatch(path, /(?:^|[\\/_.-])(?:board|tasks?|asks?|inbox|artifacts?|liveness|server|tui|pi-tui|preact|@xterm|marked|@?tailwindcss)(?:[\\/_.-]|$)/i);
       }
     } else {
       assert.ok(inputs.some(path => path.startsWith("packages/board/dist/server/")));
+      assert.ok(inputs.includes("packages/collab/dist/delivery/batch.js"));
       assert.ok(inputs.every(path => !path.startsWith("packages/cli/")));
     }
     t.diagnostic(`${name}: ${inputs.length} inputs across ${outputs.length} files`);

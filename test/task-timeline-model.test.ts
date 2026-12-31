@@ -47,7 +47,7 @@ test("a resident owner gets no authority through an unknown actor kind from a Ja
   // JS callers can supply a role outside the TaskActor union even with a valid terminal and epoch.
   execFileSync(process.execPath, ["--input-type=module", "--eval", `
     import assert from "node:assert/strict";
-    import { checkTaskPermission, resolveTaskActor } from "@herdr-bots/protocol/tasks";
+    import { checkTaskPermission, resolveTaskActor } from "@herdr-bots/collab/permissions";
     const record = JSON.parse(process.argv[1]);
     const owner = resolveTaskActor(record, { hcTerminalId: "t100" });
     assert.equal(checkTaskPermission(record, owner, "dispatch").ok, true);

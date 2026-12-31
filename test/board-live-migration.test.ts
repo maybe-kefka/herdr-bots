@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import test, { type TestContext } from "node:test";
-import { atomicWriteJson, boardPaths, boardTaskFile, createTaskRecord, readTaskOrNull } from "@herdr-bots/board/store";
+import { boardServicePaths } from "@herdr-bots/board/client/paths";
+import { boardPaths, boardTaskFile } from "@herdr-bots/collab/paths";
+import { atomicWriteJson, createTaskRecord, readTaskOrNull } from "@herdr-bots/board/store";
 import { localFixture, startServer } from "./support/task-handoff.ts";
 
 function liveLegacyBoard(t: TestContext) {
@@ -17,7 +19,7 @@ function liveLegacyBoard(t: TestContext) {
     home, pid: process.pid, host: "127.0.0.1", port: 12345, token: "fixture", startedAt: new Date().toISOString(),
   };
   atomicWriteJson(file, task);
-  atomicWriteJson(paths.serverFile, server);
+  atomicWriteJson(boardServicePaths(home).serverFile, server);
   return { home, second, cli, task, file, paths, server };
 }
 
@@ -31,7 +33,7 @@ test("first task read waits for the legacy Board to stop and imports its last re
 
   const final = { ...task, summary: "Last update before shutdown" };
   atomicWriteJson(file, final);
-  atomicWriteJson(paths.serverFile, { ...server, pid: 2147483647 });
+  atomicWriteJson(boardServicePaths(home).serverFile, { ...server, pid: 2147483647 });
   assert.deepEqual(readTaskOrNull(home, task.id), final);
   assert.equal(existsSync(file), false);
 });
@@ -51,7 +53,7 @@ test("migrate allows inventory but protects live JSON even after interrupted dat
   assert.match(blocked.stderr, /stop.*Board.*migrat/i);
   assert.deepEqual(readFileSync(file), bytes);
 
-  atomicWriteJson(paths.serverFile, { ...server, home: second });
+  atomicWriteJson(boardServicePaths(home).serverFile, { ...server, home: second });
   const migrated = cli(args);
   assert.equal(migrated.status, 0, migrated.stderr);
   const { backupDir } = JSON.parse(migrated.stdout);

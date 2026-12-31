@@ -46,10 +46,3 @@ export function parseArtifact(home: string, raw: unknown): BoardArtifact | null 
     updatedAt: raw.updatedAt,
   };
 }
-
-export interface TaskInput {
-  eventId: string;
-  kind: "TASK" | "TASK_FOLLOWUP" | "RESULT" | "BLOCKED" | "BOARD_REPLY";
-  at: string;
-  text: string;
-}

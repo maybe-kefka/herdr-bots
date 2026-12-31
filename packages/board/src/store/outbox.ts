@@ -1,15 +1,14 @@
+import { boardItemDeliveryLock, contextPath } from "@herdr-bots/collab/paths";
 import { isCollabContext } from "@herdr-bots/bots/runner";
-import { readTerminalDelivery, submitTerminalDelivery, type TerminalReceipt } from "@herdr-bots/hc/delivery";
+import { acquireFileLock, readTerminalDelivery, submitTerminalDelivery, type TerminalReceipt } from "@herdr-bots/hc/delivery";
 import { currentTaskOwner, isTaskId } from "@herdr-bots/protocol/tasks";
 import { runtimeEntries } from "../config/runtime-entries.js";
-import { acquireFileLock } from "./file-lock.js";
 import { readTaskOrNull } from "./task-storage.js";
-import type { BoardItem } from "./types.js";
+import { isRecord, type BoardItem } from "./types.js";
 import { finishAnswer, queueAnswer, readBoardItem, writeBoardItem } from "./items.js";
-import { boardItemDeliveryLock, isRecord } from "./paths.js";
 import { deliveryStatus, listDeliveries, readRecord, settleDelivery, tryBoardTransaction } from "./sqlite.js";
 import { digestDeliveryId, invalidateTaskContext, needsTaskDigest } from "./task-context.js";
-import { contextPath, loadState, saveState } from "./task-context-storage.js";
+import { loadState, saveState } from "./task-context-storage.js";
 import { applyTaskReceipts } from "./task-receipts.js";
 import { isWorkerReport, recordTaskWorkerReply } from "./task-workers.js";
 

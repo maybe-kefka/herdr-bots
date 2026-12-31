@@ -1,10 +1,10 @@
 import { isAbsolute } from "node:path";
+import { isRecord } from "./types.js";
 import {
   agyObservability, isUuidV4, launchMarker, observability as codexObservability, parsePiInvocation, piObservability,
   type SessionTerminal,
 } from "@herdr-bots/bots/observability";
 import type { TaskTraceNode } from "@herdr-bots/protocol/tasks";
-import { isRecord } from "./paths.js";
 import { runtimeEntries } from "../config/runtime-entries.js";
 
 export function sessionTerminal(address: string, raw: Record<string, unknown>): SessionTerminal {

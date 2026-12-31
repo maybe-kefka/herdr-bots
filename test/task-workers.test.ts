@@ -6,7 +6,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { changeTaskOwner } from "@herdr-bots/board/store/task-delivery";
 import { waitForTerminalDelivery } from "@herdr-bots/hc/delivery";
-import { checkTaskPermission, resolveTaskActor } from "@herdr-bots/protocol/tasks";
+import { checkTaskPermission, resolveTaskActor } from "@herdr-bots/collab/permissions";
 import { bindTaskWorker, listBoardItems, readTask, writeTask } from "@herdr-bots/board/store";
 import { buildLaunchPlan, executeLaunchPlan } from "@herdr-bots/board/runner";
 import { confirmedCollab } from "./support/collab.ts";

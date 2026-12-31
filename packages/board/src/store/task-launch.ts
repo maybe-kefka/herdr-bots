@@ -1,13 +1,15 @@
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { isRecord } from "./types.js";
+import { boardTaskDir, sameBoardHome } from "@herdr-bots/collab/paths";
 import { runtimeEntries } from "../config/runtime-entries.js";
 import { parseHcJson } from "@herdr-bots/hc/cli";
 import type { TaskHandlerCatalogInput, TaskHandlerEntry } from "@herdr-bots/protocol/task-handlers";
-import { isRecord, sameBoardHome } from "./paths.js";
 import { catalogCliEnv } from "./cli-env.js";
 import { findResident, type ResidentHandler } from "./task-residents.js";
 import { scanTaskHandlers } from "./task-handlers.js";
-import { TaskStoreError, ensureTaskDir, taskDirFor } from "./tasks.js";
+import { TaskStoreError } from "@herdr-bots/collab/errors";
+import { ensureTaskDir } from "./task-storage.js";
 import type { TaskRecord, TaskTraceNode } from "@herdr-bots/protocol/tasks";
 
 export interface TaskLaunchCommand {
@@ -212,7 +214,7 @@ export function selectedResident(
 export async function launchTaskOwner(options: TaskLaunchOptions): Promise<TaskLaunchResult> {
   const env = options.env ?? process.env;
   ensureTaskDir(options.home, options.task.id);
-  const taskDir = taskDirFor(options.home, options.task.id);
+  const taskDir = boardTaskDir(options.home, options.task.id);
   const effectiveCwd = options.cwd ?? options.task.cwd;
   if (options.handler.session === "resident" && options.hcEnabled !== false && !options.skipReuse) {
     const reusable = findResident(options, options.handler, effectiveCwd);

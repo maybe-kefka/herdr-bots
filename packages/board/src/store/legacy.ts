@@ -1,8 +1,10 @@
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join, relative } from "node:path";
+import { boardPaths } from "@herdr-bots/collab/paths";
+import { isPidAlive } from "./io.js";
+import { isRecord } from "./types.js";
 import { validateTaskRecord } from "@herdr-bots/protocol/task-validation";
-import { boardPaths, isPidAlive, isRecord } from "./paths.js";
 import { legacyDeliveries } from "./legacy-deliveries.js";
 import { parseArtifact, validState, type LegacyRecord, type Table } from "./records.js";
 import { validItem } from "./command-response.js";

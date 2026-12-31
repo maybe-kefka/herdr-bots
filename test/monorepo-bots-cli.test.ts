@@ -4,42 +4,14 @@ import { cpSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs
 import { isBuiltin } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import { build } from "esbuild";
 import ts from "typescript";
 
 const root = join(import.meta.dirname, "..");
 
-test("an external ESM consumer can preview a launch and read a session using only the library dependencies", t => {
-  const cwd = realpathSync(mkdtempSync(join(tmpdir(), "bots-consumer-")));
-  t.after(() => rmSync(cwd, { recursive: true, force: true }));
-  const modules = join(cwd, "node_modules");
-  for (const name of ["hc", "protocol", "bots"]) {
-    const source = join(root, "packages", name);
-    const target = join(modules, "@herdr-bots", name);
-    cpSync(join(source, "package.json"), join(target, "package.json"));
-    cpSync(join(source, "dist"), join(target, "dist"), { recursive: true });
-  }
-  const library = join(modules, "@herdr-bots/bots");
-  const pkg = JSON.parse(readFileSync(join(library, "package.json"), "utf8"));
-  assert.equal(pkg.private, true);
-  assert.ok(pkg.dependencies["@herdr-bots/hc"]);
-  assert.ok(pkg.dependencies["jsonc-parser"]);
-  cpSync(join(root, "node_modules/jsonc-parser"), join(modules, "jsonc-parser"), { recursive: true });
-  const entries = Object.keys(pkg.exports).map(key => {
-    const entry = pkg.name + key.slice(1);
-    const { resolvedModule } = ts.resolveModuleName(entry, join(cwd, "consumer.mts"),
-      { moduleResolution: ts.ModuleResolutionKind.NodeNext }, ts.sys, undefined, undefined, ts.ModuleKind.ESNext);
-    assert.equal(resolvedModule?.extension, ts.Extension.Dts, `missing declaration for ${entry}`);
-    assert.equal(realpathSync(resolvedModule.resolvedFileName), join(library, pkg.exports[key].types));
-    return entry;
-  });
-  cpSync(join(import.meta.dirname, "monorepo-bots-cli-consumer.mjs"), join(cwd, "consumer.mjs"));
-  execFileSync(process.execPath, ["--no-global-search-paths", "consumer.mjs", ...entries], { cwd, timeout: 10_000 });
-});
-
-test("an external CLI installation runs with only declared runtime dependencies", t => {
-  const cwd = realpathSync(mkdtempSync(join(tmpdir(), "cli-consumer-")));
+function consumer(t: TestContext, name: string) {
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), `${name}-consumer-`)));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const modules = join(cwd, "node_modules");
   const copied = new Set<string>();
@@ -57,14 +29,97 @@ test("an external CLI installation runs with only declared runtime dependencies"
     }
     for (const dep of Object.keys(pkg.dependencies ?? {})) copyDependency(dep);
   }
-  copyDependency("@herdr-bots/cli");
+  const specifier = `@herdr-bots/${name}`;
+  copyDependency(specifier);
+  const library = join(modules, specifier);
+  const pkg = JSON.parse(readFileSync(join(library, "package.json"), "utf8"));
+  assert.equal(pkg.private, true);
+  assert.equal(pkg.type, "module");
+  const entries = Object.keys(pkg.exports).map(key => {
+    const entry = pkg.name + key.slice(1);
+    const { resolvedModule } = ts.resolveModuleName(entry, join(cwd, "consumer.mts"),
+      { moduleResolution: ts.ModuleResolutionKind.NodeNext }, ts.sys, undefined, undefined, ts.ModuleKind.ESNext);
+    assert.equal(resolvedModule?.extension, ts.Extension.Dts, `missing declaration for ${entry}`);
+    assert.equal(realpathSync(resolvedModule.resolvedFileName), join(library, pkg.exports[key].types));
+    return entry;
+  });
   const run = (...args: string[]) => execFileSync(process.execPath, ["--no-global-search-paths", ...args],
     { cwd, timeout: 10_000, encoding: "utf8" });
+  return { cwd, library, pkg, entries, run };
+}
+
+test("an external ESM consumer can preview a launch and read a session using only the library dependencies", t => {
+  const { cwd, pkg, entries, run } = consumer(t, "bots");
+  assert.ok(pkg.dependencies["@herdr-bots/hc"]);
+  assert.ok(pkg.dependencies["jsonc-parser"]);
+  cpSync(join(import.meta.dirname, "monorepo-bots-cli-consumer.mjs"), join(cwd, "consumer.mjs"));
+  run("consumer.mjs", ...entries);
+});
+
+test("a standalone collab installation selects deliveries with only declared dependencies", t => {
+  const { entries, run } = consumer(t, "collab");
+  run("--input-type=module", "-e", `
+    import assert from "node:assert/strict";
+    import { selectDeliveryBatch } from "@herdr-bots/collab/delivery";
+    for (const entry of process.argv.slice(1)) await import(entry);
+    await assert.rejects(import("@herdr-bots/board"), { code: "ERR_MODULE_NOT_FOUND" });
+    await assert.rejects(import("@herdr-bots/collab/dist/delivery/batch.js"), { code: "ERR_PACKAGE_PATH_NOT_EXPORTED" });
+    const current = { id: "a", title: "Alpha", ownerEpoch: 1, target: "t1", status: "working", active: true, pending: true };
+    assert.deepEqual(selectDeliveryBatch([{
+      id: "d1", target: "t1", taskId: "a", ownerEpoch: 1, eventId: "e1", current,
+      status: "queued", kind: "RESULT", message: "done",
+    }]), { kind: "send", count: 1, message: "done" });
+  `, ...entries);
+});
+
+test("a standalone collab installation resolves v2 storage and attachment paths independently of Board services", t => {
+  const { run } = consumer(t, "collab");
+  run("--input-type=module", "-e", `
+    import assert from "node:assert/strict";
+    import { join } from "node:path";
+    import { boardItemDeliveryLock, boardItemFile, boardPaths, boardTaskFile, boardTaskFilesDir } from "@herdr-bots/collab/paths";
+    const dir = join(process.cwd(), ".herdr-bots", "runtime", "board");
+    assert.deepEqual(boardPaths("."), {
+      dir, database: join(dir, "board.db"), itemsDir: join(dir, "items"), artifactsDir: join(dir, "artifacts"),
+      tasksDir: join(dir, "tasks"), workspacesFile: join(dir, "workspaces.json"),
+    });
+    assert.equal(boardTaskFile(".", "a.1"), join(dir, "tasks", "a.1", "task.json"));
+    assert.equal(boardTaskFilesDir(".", "a.1"), join(dir, "tasks", "a.1", "files"));
+    assert.equal(boardItemDeliveryLock(".", "a-1"), join(dir, "items", "a-1.deliver.lock"));
+    assert.throws(() => boardTaskFilesDir(".", "../other"), /Invalid task id/);
+    assert.throws(() => boardItemFile(".", "a.1"), /Invalid board item id/);
+  `);
+});
+
+test("a standalone collab consumer can hand off a waiting task and enforce the new term", t => {
+  const { run } = consumer(t, "collab");
+  run("--input-type=module", "-e", `
+    import assert from "node:assert/strict";
+    import { TaskStoreError } from "@herdr-bots/collab/errors";
+    import { checkTaskPermission, resolveTaskActor } from "@herdr-bots/collab/permissions";
+    import { createTask, finishTask, openTaskAsk, planHandoffTaskRecord } from "@herdr-bots/collab/tasks";
+    import { validateTaskRecord } from "@herdr-bots/protocol/task-validation";
+    const owner = { name: "router", session: "per-task", workspace: process.cwd(), terminalId: "t1" };
+    const input = { owner, workspace: owner.workspace, cwd: owner.workspace, title: "Review", source: "cli" };
+    const task = openTaskAsk(createTask(input), "q1");
+    const target = { ...owner, name: "reviewer", terminalId: "t2" };
+    const next = validateTaskRecord(planHandoffTaskRecord({ task, target, cwd: input.cwd }));
+    assert.equal(task.status, "waiting");
+    assert.equal(next.status, "working");
+    assert.equal(next.ownerEpoch, 2);
+    const previous = resolveTaskActor(next, { hcTerminalId: "t1" });
+    assert.equal(checkTaskPermission(next, previous, "done").code, "forbidden");
+    const done = finishTask(next, { actorName: target.name });
+    assert.throws(() => openTaskAsk(done, "q2"), error =>
+      error instanceof TaskStoreError && error.statusCode === 409 && error.code === "done");
+  `);
+});
+
+test("an external CLI installation runs with only declared runtime dependencies", t => {
+  const { library: cli, pkg, run } = consumer(t, "cli");
   assert.equal(run("--input-type=module", "-e",
     'import { createBotsProgram } from "@herdr-bots/cli"; console.log(createBotsProgram().name())').trim(), "bots");
-  const cli = join(modules, "@herdr-bots/cli");
   const entry = join(cli, "dist/entry.js");
-  const pkg = JSON.parse(readFileSync(join(cli, "package.json"), "utf8"));
   assert.match(run(entry, "--help"), /resolve \[options\] \[bot-ref\]/);
   assert.equal(run(entry, "--version").trim(), pkg.version);
   assert.ok(JSON.parse(run(entry, "setup", "--with-implementer", "--json")).createdImplementer);

@@ -12,6 +12,10 @@
       "types": "./dist/cli/index.d.ts",
       "import": "./dist/cli/index.js"
     },
+    "./client/paths": {
+      "types": "./dist/client/paths.d.ts",
+      "import": "./dist/client/paths.js"
+    },
     "./config": {
       "types": "./dist/config/index.d.ts",
       "import": "./dist/config/index.js"
@@ -103,6 +107,7 @@
   },
   "dependencies": {
     "@herdr-bots/bots": "0.1.0",
+    "@herdr-bots/collab": "0.1.0",
     "@herdr-bots/hc": "0.1.0",
     "@herdr-bots/protocol": "0.1.0",
     "commander": "^15.1.0",

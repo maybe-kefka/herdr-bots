@@ -1,6 +1,6 @@
+import { isRecord } from "./types.js";
 import type { TaskOwnerRole, TaskRecord, TaskTimelineEvent } from "@herdr-bots/protocol/tasks";
 import { validItem } from "./command-response.js";
-import { isRecord } from "./paths.js";
 import { readDeliveryBatch, readRecord } from "./sqlite.js";
 import { isWorkerReport } from "./task-workers.js";
 

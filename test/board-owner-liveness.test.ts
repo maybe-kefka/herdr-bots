@@ -6,12 +6,15 @@ import { setImmediate } from "node:timers/promises";
 import test, { type TestContext } from "node:test";
 import { BoardLivenessEngine } from "@herdr-bots/board/server/liveness";
 import {
-  addOwnerMessage, addUserFollowup, answerBoardItemEntry, applyTaskReply, bindTaskWorker, createTaskAskEntry, listDeliveries,
-  appendTaskAskEvent, createBoardItem, createTaskRecord, finishTask, listBoardItems,
-  planHandoffTaskRecord, readTask, recordTaskWorkerReply, replyTaskEntry, resumeOwnerRecord, writeTask,
+  addOwnerMessage, addUserFollowup, applyTaskReply, finishTask, planHandoffTaskRecord, resumeOwnerRecord,
+} from "@herdr-bots/collab/tasks";
+import {
+  answerBoardItemEntry, bindTaskWorker, createTaskAskEntry, listDeliveries,
+  appendTaskAskEvent, createBoardItem, createTaskRecord, listBoardItems,
+  readTask, recordTaskWorkerReply, replyTaskEntry, writeTask,
 } from "@herdr-bots/board/store";
 import { confirmTaskDelivery } from "@herdr-bots/board/store/task-delivery";
-import { resolveTaskActor } from "@herdr-bots/protocol/tasks";
+import { resolveTaskActor } from "@herdr-bots/collab/permissions";
 import { cleanEnv, waitFor } from "./support/board-server.ts";
 import { installFakeHc } from "./support/fake-hc.mjs";
 

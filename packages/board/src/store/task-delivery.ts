@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { isRecord } from "./types.js";
+import { boardTaskDir } from "@herdr-bots/collab/paths";
 import {
   applyTaskReceipts, sendableEvent, targetId, withOwnerLock, type OwnerTarget, type TaskDelivery, type TaskDeliveryContext,
 } from "./task-receipts.js";
@@ -9,13 +11,10 @@ import {
   inspectTerminal, waitForTerminalDelivery, waitForTerminalDeliveryAsync, type TerminalReceipt,
 } from "@herdr-bots/hc/delivery";
 import { assertNever, currentTaskOwner, type TaskRecord } from "@herdr-bots/protocol/tasks";
-import { commitTaskWithResultAsync, withTaskLocks } from "./task-storage.js";
-import { isRecord } from "./paths.js";
+import { commitTaskWithResultAsync, readTask, readTaskOrNull, withTaskLocks } from "./task-storage.js";
 import { digestDeliveryId, needsTaskDigest } from "./task-context.js";
-import { readTask, readTaskOrNull, taskDirFor, TaskStoreError } from "./tasks.js";
-import { selectDeliveryBatch, type DeliveryCandidate } from "./delivery-batch.js";
-
-export { selectDeliveryBatch, type DeliveryCandidate };
+import { TaskStoreError } from "@herdr-bots/collab/errors";
+import { selectDeliveryBatch, type DeliveryCandidate } from "@herdr-bots/collab/delivery";
 
 const OWNER_PROBE_TIMEOUT_MS = 2500;
 
@@ -107,7 +106,7 @@ export function prepareFollowups(home: string, queue: readonly (TaskDelivery & {
   if (queue.length < 2) return;
   const task = readTaskOrNull(home, queue[0].context.ownerTaskId);
   if (!task) return;
-  const taskDir = taskDirFor(home, task.id);
+  const taskDir = boardTaskDir(home, task.id);
   // The legacy holder only receives direct deliveries. Digest inputs use a separate queue.
   const current = { ...task, target: currentTaskOwner(task).terminalId, active: true, pending: true };
   const candidates: DeliveryCandidate[] = [];

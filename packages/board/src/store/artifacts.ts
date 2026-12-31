@@ -3,7 +3,7 @@ import {
   closeSync, existsSync, lstatSync, openSync, readdirSync, readSync, realpathSync, statSync,
 } from "node:fs";
 import { basename, extname, isAbsolute, join, resolve } from "node:path";
-import { isInsideDir } from "./paths.js";
+import { isInsideDir } from "@herdr-bots/collab/paths";
 import { parseArtifact } from "./records.js";
 import { boardTransaction, readRecord, records, writeRecord } from "./sqlite.js";
 import type {

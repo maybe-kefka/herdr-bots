@@ -4,9 +4,10 @@ import { randomUUID } from "node:crypto";
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
+import { boardTaskDir } from "@herdr-bots/collab/paths";
 import {
   answerBoardItemEntry, bindTaskWorker, createTaskAskEntry, readBoardItem, readTask, recordTaskWorkerReply,
-  taskDirFor, taskPromptText, tryDeliverBoardItem, useTaskContext,
+  taskPromptText, tryDeliverBoardItem, useTaskContext,
 } from "@herdr-bots/board/store";
 import { buildLaunchPlan } from "@herdr-bots/board/runner";
 import { currentTaskOwner, type TaskRecord } from "@herdr-bots/protocol/tasks";
@@ -501,7 +502,7 @@ test("a shared resident attributes a delivered mixed batch to one task and owner
   tryDeliverBoardItem(home, item.id, { env, waitMs: 0 });
   const result = spawnSync(process.execPath, ["skills/herdr-bots/scripts/board.mjs", "reply", "--result", "Checked"], {
     env: { ...env, HERDR_BOTS_HOME: home, HC_TERMINAL_ID: "tw", BOTS_CURRENT_BOT: "helper",
-      BOTS_TASK_ID: taskId, BOTS_TASK_DIR: taskDirFor(home, taskId) }, encoding: "utf8", timeout: 10000,
+      BOTS_TASK_ID: taskId, BOTS_TASK_DIR: boardTaskDir(home, taskId) }, encoding: "utf8", timeout: 10000,
   });
   assert.equal(result.status, 0, result.stderr);
   status("idle");

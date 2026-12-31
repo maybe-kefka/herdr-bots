@@ -6,10 +6,13 @@ import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { boardServicePaths } from "../client/paths.js";
+import { boardPaths, sameBoardHome } from "@herdr-bots/collab/paths";
+import { isPidAlive, readJsonFile } from "./io.js";
+import { isRecord } from "./types.js";
 import { fingerprint, scanLegacy } from "./legacy.js";
 import type { Table } from "./records.js";
 import { archiveLegacy, importLegacy, type Migration } from "./sqlite-migration.js";
-import { boardPaths, isPidAlive, isRecord, readJsonFile, sameBoardHome } from "./paths.js";
 
 const schema = [
   `CREATE TABLE tasks (
@@ -71,7 +74,7 @@ export function migrateBoard(home: string, dryRun = false) {
 }
 
 function requireLegacyBoardStopped(home: string, serverFile: string): void {
-  const server = readJsonFile<unknown>(serverFile);
+  const server = readJsonFile(serverFile);
   if (isRecord(server) && typeof server.home === "string" && sameBoardHome(server.home, home)
     && typeof server.pid === "number" && isPidAlive(server.pid)) {
     throw new Error(`Stop the running Board (PID ${server.pid}) before migrating this workspace to SQLite.`);
@@ -79,7 +82,8 @@ function requireLegacyBoardStopped(home: string, serverFile: string): void {
 }
 
 function withDatabase<T>(home: string, run: (db: DatabaseSync, migration?: Migration) => T, manual = false): T {
-  const { dir, database, serverFile } = boardPaths(home);
+  const { dir, database } = boardPaths(home);
+  const { serverFile } = boardServicePaths(home);
   const current = active.get(database);
   if (current) return run(current);
   if (!existsSync(database)) requireLegacyBoardStopped(home, serverFile);
@@ -255,7 +259,7 @@ function previewVersion(database: string) {
 
 export function withTaskPreview<T>(home: string, inspect: (read: PreviewReader) => T): T {
   const { database } = boardPaths(home);
-  if (!existsSync(database)) return inspect((_, __, file) => readJsonFile<unknown>(file));
+  if (!existsSync(database)) return inspect((_, __, file) => readJsonFile(file));
   for (let attempt = 0; attempt < 3; attempt++) {
     let before: ReturnType<typeof previewVersion> | undefined;
     try {
