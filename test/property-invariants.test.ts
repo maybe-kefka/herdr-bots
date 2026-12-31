@@ -15,7 +15,9 @@ import {
   buildContextSubjectStack, buildTeamMember, getBot, initTeam, loadTeam, resolveBotsPaths,
   resolveRepoContext, resolveSkillsFromStack, serializeEffectiveSpawnPolicy,
 } from "@herdr-bots/bots/workspace";
-import { createHcFrameDecoder, encodeHcFrame, HC_FRAME_HEADER_BYTES } from "@herdr-bots/hc";
+import {
+  createHcFrameDecoder, decodeResizePayload, encodeHcFrame, encodeResizePayload, HC_FRAME_HEADER_BYTES, HC_FRAME_RESIZE,
+} from "@herdr-bots/hc";
 import { checkTaskPermission, currentTaskOwner, resolveTaskActor, taskOwners } from "@herdr-bots/protocol/tasks";
 import { localFixture, writeBot } from "./support/task-handoff.ts";
 
@@ -46,6 +48,20 @@ test("HC emits each frame exactly when its final byte arrives, across arbitrary 
     assert.equal(index, frames.length);
     assert.equal(decoder.pendingBytes(), 0);
   }), runs);
+});
+
+test("HC resize frames accept unsigned 16-bit dimensions and identify the invalid axis", () => {
+  for (const [cols, rows, hex] of [[0, 65535, "0000ffff"], [65535, 0, "ffff0000"], [300, 24, "2c011800"]] as const) {
+    const payload = encodeResizePayload(cols, rows);
+    assert.equal(payload.toString("hex"), hex);
+    const wire = encodeHcFrame(1, HC_FRAME_RESIZE, payload);
+    const [frame] = createHcFrameDecoder().push(wire);
+    assert.deepEqual(decodeResizePayload(frame.payload), { cols, rows });
+  }
+  for (const value of [-1, 65536, 0.5, NaN, Infinity, -Infinity]) {
+    assert.throws(() => encodeResizePayload(value, 24), new RangeError(`Invalid resize cols: ${value}`));
+    assert.throws(() => encodeResizePayload(80, value), new RangeError(`Invalid resize rows: ${value}`));
+  }
 });
 
 test("spawn rights are the intersection of live and inherited grants for bots and teams", async t => {

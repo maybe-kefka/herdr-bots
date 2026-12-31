@@ -8,7 +8,8 @@ const suites = {
     "store migration: ", "first open after archive interruption", "verification failure rolls back",
     "changed metadata with the same identity",
   ],
-  "subject-contract": ["inspectContextSubjectDir"],
+  "property-invariants": ["HC resize frames"],
+  "subject-contract": ["inspectContextSubjectDir", "bot skill paths"],
   "unified-config": ["unified config inherits", "config requires scoped"],
   "task-delivery-batch": [
     "mixed input preserves", "consecutive follow-ups compact", "only the latest active reminder",

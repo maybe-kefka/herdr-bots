@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { PACKAGE_ROOT, readJsoncFile, resolveBotsPaths } from "@herdr-bots/bots/workspace";
 import { launchEnvironment, loadConfig } from "@herdr-bots/bots/config";
 import { editLaunch, launchOptions, saveConfig, validateNewLaunch } from "@herdr-bots/cli/commands/config";
+import { interrupt, scriptedConfig } from "./support/config-prompts.ts";
 
 function fixture(t: TestContext) {
   const home = mkdtempSync(join(tmpdir(), "hb launch-"));
@@ -290,6 +291,74 @@ test("interactive edits preserve unrelated JSONC, validate candidates and reject
   assert.equal(json("config", "reader").launch.cli, "agy");
   assert.throws(() => saveConfig(file, before, "{}"), /changed/);
   assert.equal(readFileSync(file, "utf8"), after);
+});
+
+test("config --edit sets and clears bot launch fields independently of the default", async t => {
+  const { home, file, write, json } = fixture(t);
+  const defaults = { launch: { cli: "codex", model: "shared" } };
+  write({ defaults });
+  const config = scriptedConfig(t, home);
+  const preview = await config(["--edit"], "bot:reader", "pi", " fast ", "local", "high", "custom-pi",
+    '["--verbose"]', true, "EXAMPLE", "private-demo", "", true);
+  assert.doesNotMatch(preview, /private-demo/);
+  const launch = {
+    cli: "pi", model: "fast", provider: "local", thinking: "high", command: "custom-pi",
+    args: ["--verbose"], env: { EXAMPLE: "private-demo" },
+  };
+  assert.deepEqual(readJsoncFile(file), { defaults, bots: { reader: { launch } } });
+  const summary = JSON.parse(await config(["reader", "--json"]));
+  assert.equal(summary.target, "bots.reader.launch");
+  assert.equal(summary.launch.model, "fast");
+  assert.deepEqual(summary.launch.envKeys, ["EXAMPLE"]);
+  assert.doesNotMatch(JSON.stringify(summary), /private-demo/);
+  const clearFields = ["pi", "", "", "", "", "[]"];
+  await config(["reader", "--edit"], ...clearFields, false, true);
+  assert.deepEqual(readJsoncFile(file), { defaults, bots: { reader: { launch: { cli: "pi", env: launch.env } } } });
+  await config(["reader", "--edit"], ...clearFields, true, "", true);
+  assert.deepEqual(readJsoncFile(file), { defaults, bots: { reader: { launch: { cli: "pi" } } } });
+  assert.equal(json("config", "reader").launch.model, null);
+});
+
+test("config --edit creates and updates a named launch bound to one role", async t => {
+  const { home, call, write, json } = fixture(t);
+  call("team", "init", "review", "--bot", "reader");
+  write({ defaults: { launch: { cli: "pi" } } });
+  const config = scriptedConfig(t, home);
+  await config(["--edit"], "new", "office", "codex", "first", "", "", "", "[]", false, true);
+  await config(["--edit"], "role:review/leader", "launch:office", true);
+  const role = ["--role", "review/leader"];
+  assert.match(await config(role), /roles\.review\/leader\.launch → launches\.office/);
+  assert.equal(json("config", ...role).launch.model, "first");
+  await config(["--edit"], "launch:office", "codex", "second", "", "", "", "[]", false, true);
+  assert.equal(json("config", ...role).launch.model, "second");
+  assert.equal(json("config", "reader").launch.cli, "pi");
+  await assert.rejects(config(["--role", "review"]), /Expected --role <team\/role>/);
+  await assert.rejects(config(["--role", "review/missing"]), /Unknown role review\/missing/);
+});
+
+test("config --edit rejects invalid input and leaves the file intact on cancellation", async t => {
+  const { home, file, write } = fixture(t);
+  write({ defaults: { launch: { cli: "pi", model: "original" } } });
+  const before = readFileSync(file, "utf8");
+  const config = scriptedConfig(t, home);
+  const edit = ["--edit"];
+  const invalid = await config(edit, "new", "Bad.name", "valid", "pi", "", "", "", "",
+    "[1]", "[]", true, "EXAMPLE", "", interrupt);
+  assert.match(invalid, /lowercase/);
+  assert.match(invalid, /array of strings/);
+  assert.match(invalid, /Enter a value/);
+  assert.match(invalid, /No changes saved/);
+  assert.equal(readFileSync(file, "utf8"), before);
+
+  const change = ["default", "pi", "updated", "", "", ""];
+  await assert.rejects(config(edit, ...change, "[]", true, "HOME", "value", ""), /defaults\.launch\.env: .*reserved variable "HOME"/);
+  assert.equal(readFileSync(file, "utf8"), before);
+  await assert.rejects(config(edit, ...change, '["--approve"]', false), /defaults\.launch\.args/);
+  assert.equal(readFileSync(file, "utf8"), before);
+  const declined = await config(edit, ...change, "[]", false, false);
+  assert.match(declined, /updated/);
+  assert.match(declined, /No changes saved/);
+  assert.equal(readFileSync(file, "utf8"), before);
 });
 
 test("each setup guide config resolves in an isolated Skill", t => {

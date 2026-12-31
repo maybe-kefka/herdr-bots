@@ -23,14 +23,22 @@ const suites = new Map([
   ["bots", /^test\/(?:bots-|cli-|config-|runner-|session-|team|spawn-|pi-faux-|collab-|exec-|local-|role-|skills-|workspace-|global-)/],
 ]);
 
+const guides = /^(?:README(?:\.en)?|AGENTS)\.md$/;
+const distribution = /^(?:assets|skills\/herdr-bots)\//;
+
 function selectTests(files) {
-  const inputs = files.filter(file => !/^(docs\/|[^/]+\.md$)/i.test(file));
+  const inputs = files.filter(file => guides.test(file) || !/^(docs\/|[^/]+\.md$)/i.test(file));
   if (!inputs.length) return [];
   const tests = globSync(["test/*.test.ts", "packages/board/test/*.test.mjs"]).map(file => file.replaceAll("\\", "/"));
   const selected = new Set();
   const packages = new Set();
   for (const file of inputs) {
-    if (tests.includes(file)) selected.add(file);
+    if (guides.test(file) || distribution.test(file)) {
+      const contracts = tests.filter(test => /^test\/(?:global-docs|task-guidance)\.test\.ts$/.test(test)
+        || (distribution.test(file) && /^test\/skill-(?:package|bundle[^/]*)\.test\.ts$/.test(test)));
+      if (!contracts.length) return null;
+      for (const test of contracts) selected.add(test);
+    } else if (tests.includes(file)) selected.add(file);
     else {
       const pkg = /^packages\/([^/]+)\/src\//.exec(file)?.[1];
       if (!suites.has(pkg)) return null;

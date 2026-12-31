@@ -217,7 +217,7 @@ test("iteration team keeps role-private skills under roles/<role>/skills and sha
   }
 });
 
-test("review receipts require distinct participants and the same final clean worktree commit", t => {
+function reviewWorkspace(t: TestContext) {
   const root = temporary(t);
   const home = join(root, "project");
   copyIterationWorkspace(home);
@@ -230,30 +230,43 @@ test("review receipts require distinct participants and the same final clean wor
   git(repo, "commit", "--allow-empty", "-qm", "base");
   const base = git(repo, "rev-parse", "HEAD");
   git(repo, "worktree", "add", "-q", "-b", "feat/test", wt);
-  const commit = (body: string) => {
-    writeFileSync(join(wt, "feature"), body);
-    git(wt, "add", "feature");
-    git(wt, "commit", "-qm", body);
-    return git(wt, "rev-parse", "HEAD");
-  };
-  const first = commit("feature");
-  function receipt(axis: string, id: string, sha: string, verdict = "pass") {
+  function receipt(axis: string, id: string, version: { head: string } | { tree: string }, verdict = "pass") {
+    const line = "tree" in version ? `tree: ${version.tree}` : `head: ${version.head}`;
     writeFileSync(join(root, axis === "Spec" ? "review-spec.md" : "review-std.md"),
-      `axis: ${axis}\nreviewer: ${id}\nbase: ${base}\nhead: ${sha}\nverdict: ${verdict}\n\nEvidence\n`);
+      `axis: ${axis}\nreviewer: ${id}\nbase: ${base}\n${line}\nverdict: ${verdict}\n\nEvidence\n`);
   }
-  function check(head: string, failure?: RegExp) {
+  function check(input: Record<string, string>, failure?: RegExp, env = process.env) {
     const run = spawnSync(process.execPath, [
       bin, "tools", "run", "check-review",
       "--home", home, "--team", "iteration", "--role", "leader",
-      "--arg", `worktree=${wt}`, "--arg", "branch=feat/test",
-      "--arg", `base=${base}`, "--arg", `head=${head}`,
-      "--arg", `scratch=${root}`, "--arg", "implementer=t1",
-    ], { cwd: home, encoding: "utf8", timeout: 10_000 });
+      "--input", JSON.stringify({ worktree: wt, branch: "feat/test", base, scratch: root, implementer: "t1", ...input }),
+    ], { cwd: home, encoding: "utf8", timeout: 10_000, env });
     if (failure) {
-      assert.equal(run.status, 1);
+      assert.equal(run.status, 1, run.stderr || run.stdout);
       assert.match(`${run.stderr}${run.stdout}`, failure);
-    } else assert.equal(run.status, 0, run.stderr || run.stdout);
+      return;
+    }
+    assert.equal(run.status, 0, run.stderr || run.stdout);
+    const result = JSON.parse(run.stdout);
+    assert.equal(result.tree, input.tree);
+    assert.equal(result.head, input.head);
   }
+  function stage(cwd: string, body = "feature") {
+    writeFileSync(join(cwd, "feature"), body);
+    git(cwd, "add", "feature");
+    return { tree: git(cwd, "write-tree") };
+  }
+  return { root, repo, wt, git, base, receipt, check, stage };
+}
+
+test("review receipts require distinct participants and the same final clean worktree commit", t => {
+  const { repo, wt, git, receipt, check, stage } = reviewWorkspace(t);
+  const commit = (body: string) => {
+    stage(wt, body);
+    git(wt, "commit", "-qm", body);
+    return { head: git(wt, "rev-parse", "HEAD") };
+  };
+  const first = commit("feature");
   receipt("Standards", "t2", first);
   check(first, /review-spec/);
   receipt("Spec", "t1", first);
@@ -264,6 +277,7 @@ test("review receipts require distinct participants and the same final clean wor
   check(first, /expected Spec pass/);
   receipt("Spec", "t3", first);
   check(first);
+  check({ ...first, mainWorktree: repo }, /mainWorktree requires tree/);
   writeFileSync(join(wt, "feature"), "pending");
   check(first, /dirty/);
   const final = commit("fix");
@@ -273,4 +287,73 @@ test("review receipts require distinct participants and the same final clean wor
   check(final, /expected Spec pass/);
   receipt("Spec", "t5", final);
   check(final);
+});
+
+test("staged review requires two independent passes naming the exact index tree", t => {
+  const { wt, git, base, receipt, check, stage } = reviewWorkspace(t);
+  const candidate = stage(wt);
+  receipt("Standards", "t2", candidate);
+  receipt("Spec", "t3", candidate);
+  check(candidate);
+  check({}, /exactly one/);
+  check({ ...candidate, head: base }, /exactly one/);
+  check({ tree: base }, /full tree ID/);
+  check({ tree: candidate.tree.slice(0, 12) }, /full tree ID/);
+  receipt("Spec", "t3", { head: candidate.tree });
+  check(candidate, /expected Spec pass/);
+  receipt("Spec", "t3", { tree: git(wt, "rev-parse", "HEAD^{tree}") });
+  check(candidate, /expected Spec pass/);
+  for (const id of ["t1", "t2"]) {
+    receipt("Spec", id, candidate);
+    check(candidate, /independent/);
+  }
+});
+
+test("staged review compares both indexes at the baseline and rejects changes outside the index", t => {
+  const { repo, wt, git, receipt, check, stage } = reviewWorkspace(t);
+  check({ tree: git(wt, "write-tree") }, /Empty change/);
+  const candidate = { ...stage(wt), mainWorktree: repo };
+  receipt("Standards", "t2", candidate);
+  receipt("Spec", "t3", candidate);
+  const index = git(wt, "rev-parse", "--path-format=absolute", "--git-path", "index");
+  stage(repo, "different");
+  writeFileSync(join(repo, "feature"), "feature");
+  check(candidate, /unstaged or untracked/, { ...process.env, GIT_INDEX_FILE: index });
+  stage(repo);
+  writeFileSync(`${index}.lock`, "");
+  check(candidate);
+  rmSync(`${index}.lock`);
+  check({ ...candidate, branch: "other" }, /Wrong iteration branch/);
+  check({ ...candidate, worktree: repo }, /linked worktree root/);
+  for (const cwd of [wt, repo]) {
+    const extra = join(cwd, "untracked");
+    writeFileSync(extra, "pending");
+    check(candidate, /unstaged or untracked/);
+    rmSync(extra);
+    writeFileSync(join(cwd, "feature"), "pending");
+    check(candidate, /unstaged or untracked/);
+    git(cwd, "add", "feature");
+    check(candidate, /Index differs/);
+    stage(cwd);
+  }
+  git(repo, "commit", "-qm", "advance main");
+  check(candidate, /HEAD changed/);
+  git(wt, "commit", "-qm", "advance integration");
+  check({ tree: candidate.tree }, /HEAD changed/);
+});
+
+test("matching staged content only counts at the same repository's main worktree root", t => {
+  const { root, repo, wt, git, receipt, check, stage } = reviewWorkspace(t);
+  const candidate = stage(wt);
+  receipt("Standards", "t2", candidate);
+  receipt("Spec", "t3", candidate);
+  const clone = join(root, "clone");
+  git(root, "clone", "-q", repo, clone);
+  const subdir = join(repo, "subdir");
+  mkdirSync(subdir);
+  assert.deepEqual(stage(clone), candidate);
+  assert.deepEqual(stage(repo), candidate);
+  for (const mainWorktree of [wt, clone, subdir]) {
+    check({ ...candidate, mainWorktree }, /main worktree root/);
+  }
 });

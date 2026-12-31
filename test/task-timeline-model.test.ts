@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import test from "node:test";
 import { buildTaskFloors, buildTimelineItems } from "@herdr-bots/board-ui/features/task-detail/floors";
-import { isTaskTerminalOutputVisible, type TaskRecord } from "@herdr-bots/protocol/tasks";
+import { activeTaskLaunchFailure, isTaskTerminalOutputVisible, type TaskLaunchFailedEvent, type TaskRecord } from "@herdr-bots/protocol/tasks";
 
 function task(overrides: Partial<TaskRecord> & { id: string }): TaskRecord {
   const now = "2025-01-01T00:00:00.000Z";
@@ -41,6 +42,46 @@ function timelineOrder(record: TaskRecord): string[] {
     ? `floor:${item.floor.key}`
     : `${item.kind}:${item.event.id}`);
 }
+
+test("a resident owner gets no authority through an unknown actor kind from a JavaScript caller", () => {
+  // JS callers can supply a role outside the TaskActor union even with a valid terminal and epoch.
+  execFileSync(process.execPath, ["--input-type=module", "--eval", `
+    import assert from "node:assert/strict";
+    import { checkTaskPermission, resolveTaskActor } from "@herdr-bots/protocol/tasks";
+    const record = JSON.parse(process.argv[1]);
+    const owner = resolveTaskActor(record, { hcTerminalId: "t100" });
+    assert.equal(checkTaskPermission(record, owner, "dispatch").ok, true);
+    const unknown = { ...owner, kind: "observer" };
+    assert.partialDeepStrictEqual(checkTaskPermission(record, unknown, "dispatch"), { ok: false, code: "forbidden" });
+  `, JSON.stringify(task({ id: "t-role" }))], { cwd: import.meta.dirname, timeout: 5000 });
+});
+
+test("a resident owner gets a fresh start only after a current-term recovery event", () => {
+  const record = task({ id: "t-recovery" });
+  const assigned = record.timeline.find(event => event.kind === "owner");
+  assert.ok(assigned);
+  const failure: TaskLaunchFailedEvent = {
+    id: "failed", taskId: record.id, at: record.updatedAt, kind: "launch_failed", epoch: 1, message: "Launch failed",
+  };
+  const active = (...timeline: TaskRecord["timeline"]) => activeTaskLaunchFailure({ ...record, timeline });
+  for (const action of ["assigned", "handoff", "resumed"] as const) {
+    const recovery = { ...assigned, action };
+    assert.equal(active(failure, recovery), null, action);
+    assert.deepEqual(active(recovery, failure), failure, action);
+    assert.deepEqual(active(failure, { ...recovery, epoch: 2 }), failure, action);
+  }
+  assert.deepEqual(active(failure, { ...assigned, action: "detached" }), failure);
+  const event = { taskId: record.id, at: record.updatedAt, epoch: 1, name: "supervisor" };
+  const reply = { ...event, id: "reply", kind: "reply", outcome: "result", text: "Ready" } as const;
+  assert.equal(active(failure, reply), null);
+  assert.deepEqual(active(failure, { ...reply, epoch: 2 }), failure);
+  assert.equal(active({ ...failure, epoch: 2 }), null);
+  const legacy = { ...failure, id: "legacy", epoch: undefined };
+  assert.deepEqual(active(legacy), legacy);
+  assert.deepEqual(active(legacy, failure), failure);
+  assert.equal(active(failure, { ...event, id: "done", kind: "done" }), null);
+  assert.equal(activeTaskLaunchFailure({ ...record, status: "done", timeline: [failure] }), null);
+});
 
 test("a resident owner gets a task-bound floor without exposing raw terminal output", () => {
   const now = "2025-01-01T00:00:00.000Z";

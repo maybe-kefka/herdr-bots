@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { buildLaunchPlan, initBot, setupHome } from "@herdr-bots/bots/runner";
 import {
   PACKAGE_ROOT, buildTeamMember, getBot, initTeam, loadTeam, resolveBotsPaths, resolveRepoContext, writeRepoDoc,
-  buildContextSubjectStack, collectSubjectPrompts, inspectContextSubjectDir,
+  buildContextSubjectStack, collectSubjectPrompts, inspectContextSubjectDir, resolveSkillsFromStack,
 } from "@herdr-bots/bots/workspace";
 
 const SKILL_CLI = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "bots.mjs");
@@ -82,6 +82,8 @@ test("inspectContextSubjectDir and collectSubjectPrompts cover four context subj
   writeRepoDoc({ repo, content: "REPO_SHARED\n", homeOpts: home });
   writeRepoDoc({ repo, file: "AGENTS.local.md", content: "REPO_LOCAL\n", homeOpts: home });
   writeFileSync(join(teamDir, "AGENTS.md"), "TEAM_SHARED\n");
+  writeFileSync(join(teamDir, "memory.local.md"), "BOT_ONLY\n");
+  assert.equal(inspectContextSubjectDir(teamDir, { kind: "team" }).instructions.local, null);
   writeFileSync(join(teamDir, "AGENTS.local.md"), "TEAM_LOCAL\n");
   writeFileSync(join(teamDir, "roles", "leader", "AGENTS.md"), "ROLE_SHARED\n");
   writeFileSync(join(teamDir, "roles", "leader", "AGENTS.local.md"), "ROLE_LOCAL\n");
@@ -119,7 +121,19 @@ test("inspectContextSubjectDir and collectSubjectPrompts cover four context subj
   ]);
 
   const team = buildTeamMember(loadTeam(resolveBotsPaths(home), "crew"), "leader", "11111111-1111-1111-1111-111111111111");
-  const stacked = buildContextSubjectStack({ bot, repoContext, settings, team });
+  for (const [dir, source, names] of [
+    [repoContext.dir, "repo", ["base", "repo-only"]],
+    [botDir, "bot", ["base", "shared"]],
+    [teamDir, "team", ["base", "shared", "probe"]],
+    [roleInspection.dir, "role", ["probe"]],
+  ] as const) {
+    for (const name of names) writeSkill(join(dir, "skills", name), name, source);
+  }
+  const stacked = buildContextSubjectStack({ bot, repoContext, settings, team: { ...team, skills: ["shared", "probe"] } });
+  const skills = resolveSkillsFromStack(stacked, { homeOpts: home, includeBotsSkill: false, inheritCwdContext: false });
+  assert.deepEqual(skills.entries.map(entry => [entry.name, entry.source]), [
+    ["probe", "role"], ["shared", "team"], ["base", "bot"], ["repo-only", "repo"],
+  ]);
   assert.equal(stacked.mode, "team");
   assert.ok(stacked.repo);
   const prompts = collectSubjectPrompts(stacked);
@@ -142,6 +156,33 @@ test("inspectContextSubjectDir and collectSubjectPrompts cover four context subj
   const plan = await buildLaunchPlan("", { homeOpts: home, team: "crew", cwd: repo });
   assert.deepEqual(plan.cliCommand.context.promptFiles.map((entry) => entry.layer), prompts.map((entry) => entry.layer));
   assert.equal(plan.cliCommand.context.promptFiles.at(-1)?.path, join(teamDir, "roles", "leader", "AGENTS.local.md"));
+
+  const local = join(botDir, "AGENTS.local.md");
+  writeFileSync(local, "BOT_LOCAL\n");
+  assert.equal(inspectContextSubjectDir(botDir, { kind: "bot" }).instructions.local, local);
+});
+
+test("bot skill paths keep local skills first and preserve explicit extension order", t => {
+  const { home, botDir } = fixture(t);
+  const defaults = join(botDir, "defaults");
+  const local = join(botDir, "skills");
+  const first = join(botDir, "z-extra"), second = join(botDir, "a-extra");
+  writeSkill(join(defaults, "unused"), "unused", "Default");
+  writeSkill(join(local, "probe"), "probe", "Local");
+  writeSkill(join(first, "probe"), "probe", "Shadowed");
+  writeSkill(join(first, "extra"), "extra", "First");
+  writeSkill(join(second, "extra"), "extra", "Shadowed");
+  writeSkill(join(second, "other"), "other", "Second");
+
+  // Keep the registered default distinct from the directory discovered on disk.
+  const stack = buildContextSubjectStack({
+    bot: { ...getBot("worker", home), skillsDir: defaults, skillPaths: [defaults, first, local, second] },
+    settings: { skills: { bot: true } },
+  });
+  assert.deepEqual(stack.bot.extraSkillPaths, [first, second]);
+  const skills = resolveSkillsFromStack(stack, { homeOpts: home, includeBotsSkill: false, inheritCwdContext: false });
+  assert.deepEqual(skills.skillPaths, [local, first, second]);
+  assert.deepEqual(skills.entries.map(entry => entry.description), ["Local", "First", "Second"]);
 });
 
 test("role-private tools auto-discover, keep legacy paths, honor layer priority and ro gating", t => {
