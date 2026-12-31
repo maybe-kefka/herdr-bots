@@ -1,5 +1,6 @@
 import "../test/support/isolated-env.mjs";
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import test from "node:test";
 import { parseArgs } from "node:util";
@@ -63,8 +64,26 @@ async function openBoard(t, browser, { home, fake }) {
 }
 
 function seedBoard({ home, second, fake }) {
-  const { task } = seedTaskTrace(home, fake);
+  const { task, member } = seedTaskTrace(home, fake);
+  const { terminal } = member;
+  const { run } = terminal.labels;
   fake.update(state => {
+    for (const scope of ["layout", "tests", "bundle"]) {
+      const id = randomUUID();
+      state.terminals.push({
+        ...terminal, address: `t-${scope}`, state: "finished",
+        labels: { ...terminal.labels, scope, "bots.launch_id": id },
+        argv: terminal.argv.map(arg => arg === terminal.labels["bots.launch_id"] ? id : arg),
+      });
+    }
+    for (const owner of ["t-lead", "t-review"]) {
+      for (const job of ["lint", "types", "unit", "audit", "build", "smoke"]) {
+        state.terminals.push({
+          address: `${owner}-${job}`, state: job === "smoke" ? "live" : "finished",
+          labels: { kind: "job", job, owner, run },
+        });
+      }
+    }
     for (const [address, cwd] of [["t9911", home], ["t9912", second]]) {
       state.terminals.push({
         address, cwd, state: "live", status: { app: "pi", state: "idle" },
@@ -130,21 +149,50 @@ async function checkFollowup(page) {
 
 async function checkTrace(page, history) {
   const tree = page.locator('[data-task-floor-terminal="t-lead"]');
+  const summary = tree.getByRole("button", {
+    name: history ? "含 5 个子 Agent · 13 个作业" : "已结束 3 个子 Agent · 5 个作业", exact: true,
+  });
   const member = tree.locator('[data-team-node="t-review"]');
-  const toggle = member.locator("[data-team-toggle]");
-  await toggle.waitFor();
-  await tree.locator('[data-team-node="t-child"]').waitFor();
-  const job = tree.locator('[data-team-node="t-job"]');
-  await job.waitFor();
-  assert.equal(await job.locator("[data-team-toggle]").count(), 0);
-  assert.equal(await tree.locator("[data-team-node]").count(), 3);
+  const toggle = member.getByRole("button", { name: /t-review 执行步骤和子项/ });
+  const nodes = tree.locator("[data-team-node]");
+  const topJob = tree.locator('[data-team-node="t-lead-smoke"]');
+  await summary.waitFor();
+  assert.equal(await summary.getAttribute("aria-expanded"), "false");
+  assert.equal(await nodes.count(), history ? 0 : 2);
+  if (!history) {
+    await topJob.waitFor();
+    await member.getByText(/1 个作业运行中/).waitFor();
+  }
+  await tree.scrollIntoViewIfNeeded();
+  await shot(page, history ? "trace-archive" : "trace-live");
+  await summary.click();
+  await tree.locator('[data-team-node="t-layout"]').waitFor();
+  assert.equal(await summary.getAttribute("aria-expanded"), "true");
+  assert.equal(await nodes.count(), 10);
+  assert.equal(await topJob.locator("[data-team-toggle]").count(), 0);
   assert.match(await toggle.innerText(), history ? /已结束/ : /执行中/);
   assert.equal(await toggle.getAttribute("aria-expanded"), "false");
   await toggle.click();
   const step = member.getByText("Step from t-review", { exact: true });
   await step.waitFor();
   assert.equal(await toggle.getAttribute("aria-expanded"), "true");
-  await shot(page, history ? "trace-history" : "trace-live");
+  const nested = member.getByRole("button", { name: history ? "已结束 1 个子 Agent · 6 个作业" : "已结束 5 个作业" });
+  assert.equal(await nested.getAttribute("aria-expanded"), "false");
+  if (!history) await member.locator('[data-team-node="t-review-smoke"]').waitFor();
+  await tree.scrollIntoViewIfNeeded();
+  await shot(page, history ? "trace-history" : "trace-expanded");
+  if (!history) await summary.click();
+  await nested.click();
+  await member.locator('[data-team-node="t-review-lint"]').waitFor();
+  assert.equal(await member.locator("[data-team-node]").count(), 7);
+  await member.getByRole("button", { name: /展开 t-child 执行步骤/ }).click();
+  await member.getByText("Step from t-child", { exact: true }).waitFor();
+  if (history) await member.getByRole("button", { name: "已结束 1 个作业" }).click();
+  const job = tree.locator('[data-team-node="t-job"]');
+  await job.waitFor();
+  assert.equal(await job.locator("[data-team-toggle]").count(), 0);
+  await member.scrollIntoViewIfNeeded();
+  await shot(page, history ? "trace-history-jobs" : "trace-live-jobs");
   await toggle.click();
   await step.waitFor({ state: "hidden" });
 }
@@ -212,7 +260,7 @@ async function checkQueuedAsk(page, info, task) {
 
 async function retireTeam(info, fixture, task) {
   recordTaskWorkerReply({ home: fixture.home, taskId: task.id, terminalId: "t-lead" }, "result", "Complete");
-  const team = ["t-job", "t-child", "t-review", "t-lead"];
+  const team = ["t-lead-smoke", "t-review-smoke", "t-job", "t-child", "t-review", "t-lead"];
   for (const id of team) {
     for (const action of ["kill", "rm"]) {
       const response = await callJson(info, `/api/terminals/${action}`, { method: "POST", body: { id } });

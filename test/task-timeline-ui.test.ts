@@ -897,12 +897,34 @@ test("bound workers refresh steps incrementally and stop after their reply", asy
 test("team trace loads only expanded members and opens a reclaimed member directly in the summary drawer", async t => {
   const fixture = await createOfflineUi(t, { viewportWidth: 1400, launchTerminal });
   const { env, work, fake } = fixture;
-  const { task } = seedTaskTrace(work, fake);
+  const { task, lead } = seedTaskTrace(work, fake);
+  const run = lead.terminal.labels.run;
+  fake.update(state => {
+    state.terminals.find(entry => entry.address === "t-review").status.state = "blocked";
+    state.terminals.push(
+      { address: "t-live", state: "live", labels: { kind: "job", job: "build", owner: "t-lead", run } },
+      ...["t-lead", "t-review", "t-review"].map((owner, index) => ({
+        address: `t-old-${index}`, state: "finished", labels: { kind: "job", job: "lint", owner, run },
+      })),
+    );
+    state.missedToken++;
+  });
   await openTasks(fixture);
   const modal = await openTaskDetail(fixture, task.id);
   const row = await waitFor("review member", () => modal.querySelector('[data-team-node="t-review"]'));
-  assert.match(row.textContent, /reviewer.*inspect.*t-review/s);
-  assert.ok(modal.querySelector('[data-team-node="t-job"]'));
+  assert.match(row.textContent, /reviewer.*inspect.*t-review.*已阻塞/s);
+  assert.ok(modal.querySelector('[data-team-node="t-live"]'));
+  const ended = modal.querySelector('[data-team-summary="ended"]');
+  assert.ok(ended);
+  assert.equal(ended.textContent, "已结束 1 个作业");
+  assert.equal(ended.getAttribute("aria-expanded"), "false");
+  assert.equal(modal.querySelectorAll('[data-team-node]').length, 2);
+  env.click(ended);
+  await waitFor("ended top-level job", () => modal.querySelector('[data-team-node="t-old-0"]'));
+  assert.equal(ended.getAttribute("aria-expanded"), "true");
+  assert.equal(modal.querySelectorAll('[data-team-node]').length, 3);
+  assert.equal(modal.querySelectorAll('[data-team-node="t-child"]').length, 0);
+  assert.equal(modal.querySelectorAll('[data-team-node="t-job"]').length, 0);
   assert.equal(modal.querySelector('[data-team-node="t-watch"]'), null);
   assert.equal(transcriptRequests(fixture, "t-review").length, 0);
   const toggle = row.querySelector('[data-team-toggle="true"]');
@@ -910,28 +932,64 @@ test("team trace loads only expanded members and opens a reclaimed member direct
   env.click(toggle);
   await waitFor("one member flow", () => row.textContent.includes("Step from t-review"));
   assert.equal(transcriptRequests(fixture, "t-review").length, 1);
+  const nested = row.querySelector('[data-team-summary="ended"]');
+  assert.equal(nested.textContent, "已结束 2 个作业");
+  assert.equal(row.querySelectorAll('[data-team-node]').length, 1);
+  env.click(nested);
+  await waitFor("ended member jobs", () => row.querySelectorAll('[data-team-node]').length === 3);
+  env.click(nested);
+  await waitFor("hide member jobs", () => row.querySelectorAll('[data-team-node]').length === 1);
+  const child = row.querySelector('[data-team-node="t-child"]');
+  assert.ok(child);
+  assert.match(child.textContent, /1 个作业运行中/);
+  assert.equal(transcriptRequests(fixture, "t-child").length, 0);
+  assert.equal(row.querySelectorAll('[data-team-node="t-job"]').length, 0);
+  env.click(child.querySelector('[data-team-toggle="true"]'));
+  await waitFor("child flow", () => child.textContent.includes("Step from t-child"));
+  assert.equal(toggle.getAttribute("aria-expanded"), "true");
+  assert.match(toggle.getAttribute("aria-label"), /收起 t-review 执行步骤和子项/);
+  const job = child.querySelector('[data-team-node="t-job"]');
+  assert.ok(job);
+  assert.equal(job.querySelector('[data-team-toggle="true"]'), null);
   env.click(toggle);
   await waitFor("collapse member", () => !row.textContent.includes("Step from t-review"));
+  assert.equal(row.querySelectorAll('[data-team-node="t-child"]').length, 0);
   env.document.hidden = true;
   env.fire(env.document, "visibilitychange");
   env.document.hidden = false;
   env.fire(env.document, "visibilitychange");
   recordTaskWorkerReply({ home: work, taskId: task.id, terminalId: "t-lead" }, "result", "Team complete");
   fake.update(state => {
-    state.terminals = state.terminals.filter(entry => !["t-lead", "t-review", "t-child", "t-job"].includes(entry.address));
+    state.terminals = state.terminals.filter(entry => !["t-lead", "t-review", "t-child", "t-job", "t-live"].includes(entry.address));
     state.missedToken++;
   });
-  await waitFor("team history", () => row.textContent.includes("已结束") && modal.textContent.includes("Team complete"));
+  await waitFor("team conclusion", () => modal.textContent.includes("Team complete"));
+  const archive = modal.querySelector('[data-team-summary="archive"]');
+  assert.ok(archive);
+  assert.equal(archive.textContent, "含 2 个子 Agent · 5 个作业");
+  assert.equal(archive.getAttribute("aria-expanded"), "false");
+  assert.equal(modal.querySelectorAll('[data-team-node]').length, 0);
   assert.equal(transcriptRequests(fixture, "t-review").length, 1);
-  env.click(toggle);
-  await waitFor("member history", () => row.textContent.includes("Step from t-review"));
+  env.click(archive);
+  const history = await waitFor("archived member", () => modal.querySelector('[data-team-node="t-review"]'));
+  await waitFor("retired terminal", () => history.textContent.includes("已结束"));
+  assert.equal(modal.querySelectorAll('[data-team-node]').length, 3);
+  assert.equal(archive.getAttribute("aria-expanded"), "true");
+  env.click(history.querySelector('[data-team-toggle="true"]'));
+  await waitFor("member history", () => history.textContent.includes("Step from t-review"));
   assert.equal(transcriptRequests(fixture, "t-review").length, 2);
-  env.click(row.querySelector('[data-task-participant-terminal="t-review"]'));
+  env.click(archive);
+  await waitFor("hide history", () => modal.querySelectorAll('[data-team-node]').length === 0);
+  assert.equal(archive.getAttribute("aria-expanded"), "false");
+  env.click(archive);
+  const terminal = await waitFor("member drawer button", () => modal.querySelector('[data-task-participant-terminal="t-review"]'));
+  env.click(terminal);
   const drawer = await waitFor("historical drawer", () => env.findByAttribute("data-terminal-drawer", "true"));
   await waitFor("summary", () => drawer.textContent.includes("Step from t-review"));
   assert.doesNotMatch(drawer.textContent, /hc attach|交互终端|kill/);
   assert.equal(streamRequests(fixture, "t-review").length, 0);
-  for (const id of ["t-child", "t-job", "t-watch"]) assert.equal(transcriptRequests(fixture, id).length, 0);
+  assert.equal(transcriptRequests(fixture, "t-child").length, 1);
+  for (const id of ["t-job", "t-watch", "t-foreign"]) assert.equal(transcriptRequests(fixture, id).length, 0);
 });
 
 test("team runs occupy one leader floor, ignore child terminals and open participant drawers", async t => {

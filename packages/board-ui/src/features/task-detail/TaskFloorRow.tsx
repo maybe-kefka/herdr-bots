@@ -57,7 +57,9 @@ function ExecutionFloor({ floor, onOpenTerminal }: FloorProps) {
         {live || steps.length ? (
           <TaskEventFlow key={live ? "live" : "ended"} steps={steps} live={live} truncated={truncated} />
         ) : null}
-        {floor.trace && floor.trace.length > 1 ? <TeamTraceTree floor={floor} onOpenTerminal={onOpenTerminal} /> : null}
+        {floor.trace && floor.trace.length > 1 ? (
+          <TeamTraceTree key={live ? "live-team" : "ended-team"} floor={{ ...floor, live }} onOpenTerminal={onOpenTerminal} />
+        ) : null}
         {floor.conclusion ? (
           <div class="text-ink" data-task-floor-conclusion="true"><CollapsibleMarkdown source={floor.conclusion} /></div>
         ) : null}

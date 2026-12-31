@@ -12,6 +12,7 @@ const STATUS: Record<string, string> = {
 };
 
 type TreeProps = { floor: TaskFloor; onOpenTerminal: (id: string) => void };
+type Member = { node: TaskTraceNode; children: Member[] };
 
 function MemberSteps({ floor, node }: { floor: TaskFloor; node: TaskTraceNode }) {
   const live = floor.live && !node.endedAt;
@@ -20,11 +21,15 @@ function MemberSteps({ floor, node }: { floor: TaskFloor; node: TaskTraceNode })
   return <TaskEventFlow steps={steps} live={live && !finished} truncated={truncated} initiallyExpanded />;
 }
 
-function MemberRow({ floor, node, onOpenTerminal }: TreeProps & { node: TaskTraceNode }) {
+function MemberRow({ member, ...props }: TreeProps & { member: Member }) {
+  const { floor, onOpenTerminal } = props;
+  const { node, children } = member;
   const [expanded, setExpanded] = useState(false);
   const { terminalId, scope, name } = node;
   const job = node.kind === "job";
   const ended = Boolean(node.endedAt);
+  const runningJobs = floor.live && !ended && !expanded
+    ? children.filter(child => child.node.kind === "job" && !child.node.endedAt).length : 0;
   const state = ended ? "已结束" : STATUS[node.status] ?? node.status;
   const tone = ended ? "finished" : node.status === "blocked" || node.status === "error" ? "attention"
     : node.status === "idle" || node.status === "done" ? "idle" : "working";
@@ -43,36 +48,62 @@ function MemberRow({ floor, node, onOpenTerminal }: TreeProps & { node: TaskTrac
         <Dot tone={tone} />
         {job ? <span>{state}</span> : (
           <button type="button" data-team-toggle="true" aria-expanded={expanded ? "true" : "false"}
-            aria-label={`${expanded ? "收起" : "展开"} ${terminalId} 执行步骤`}
+            aria-label={`${expanded ? "收起" : "展开"} ${terminalId} 执行步骤${children.length ? "和子项" : ""}`}
             class="inline-flex cursor-pointer items-center gap-1 rounded-sm border-0 bg-transparent px-1 py-0.5 hover:bg-subtle hover:text-ink"
             onClick={() => setExpanded(value => !value)}>
-            <Icon name={expanded ? "chevronDown" : "chevronRight"} size={12} />{state} · 步骤
+            <Icon name={expanded ? "chevronDown" : "chevronRight"} size={12} />{state} · 步骤{children.length ? "和子项" : ""}
           </button>
         )}
+        {runningJobs ? <span>· {runningJobs} 个作业运行中</span> : null}
       </div>
-      {expanded ? <MemberSteps floor={floor} node={node} /> : null}
+      {expanded ? <>
+        <MemberSteps floor={floor} node={node} />
+        {children.length ? <MemberList {...props} members={children} /> : null}
+      </> : null}
     </div>
   );
 }
 
-export function TeamTraceTree(props: TreeProps) {
-  const children = new Map<string, TaskTraceNode[]>();
-  for (const node of props.floor.trace?.slice(1) ?? []) {
-    if (!node.parent) continue;
-    const siblings = children.get(node.parent) ?? [];
-    siblings.push(node);
-    children.set(node.parent, siblings);
-  }
-  function branch(id: string) {
-    const nodes = children.get(id);
-    if (!nodes) return null;
-    children.delete(id);
-    return <ul class="m-0 ml-2 list-none border-l border-control pl-3">
-      {nodes.map(node => <li key={node.terminalId}>
-        <MemberRow {...props} node={node} />
-        {branch(node.terminalId)}
+function counts(nodes: readonly TaskTraceNode[]) {
+  const jobs = nodes.filter(node => node.kind === "job").length;
+  const agents = nodes.length - jobs;
+  return [agents && `${agents} 个子 Agent`, jobs && `${jobs} 个作业`].filter(Boolean).join(" · ");
+}
+
+function MemberList({ members, archive, ...props }: TreeProps & { members: Member[]; archive?: readonly TaskTraceNode[] }) {
+  const [expanded, setExpanded] = useState(false);
+  const grouped = archive ?? members.filter(member => member.node.endedAt).map(member => member.node);
+  const visible = expanded ? members : members.filter(member => !archive && !member.node.endedAt);
+  return <>
+    {grouped.length ? (
+      <button type="button" data-team-summary={archive ? "archive" : "ended"} aria-expanded={expanded ? "true" : "false"}
+        class="inline-flex cursor-pointer items-center gap-1 self-start rounded-sm border-0 bg-transparent px-1 py-0.5 text-left text-[12px] text-muted hover:bg-subtle hover:text-ink"
+        onClick={() => setExpanded(value => !value)}>
+        <Icon name={expanded ? "chevronDown" : "chevronRight"} size={12} />
+        {archive ? "含" : "已结束"} {counts(grouped)}
+      </button>
+    ) : null}
+    {visible.length ? <ul class="m-0 ml-2 list-none border-l border-control pl-3">
+      {visible.map(member => <li key={member.node.terminalId}>
+        <MemberRow {...props} member={member} />
       </li>)}
-    </ul>;
+    </ul> : null}
+  </>;
+}
+
+export function TeamTraceTree(props: TreeProps) {
+  const { terminalId, trace } = props.floor;
+  if (!terminalId || !trace) return null;
+  // Board supplies parents first. Attach each terminal once to keep traversal bounded.
+  const roots: Member[] = [];
+  const children = new Map<string, Member[]>([[terminalId, roots]]);
+  const descendants = trace.slice(1);
+  for (const node of descendants) {
+    const siblings = node.parent && children.get(node.parent);
+    if (!siblings || children.has(node.terminalId)) continue;
+    const member: Member = { node, children: [] };
+    siblings.push(member);
+    children.set(node.terminalId, member.children);
   }
-  return props.floor.terminalId ? branch(props.floor.terminalId) : null;
+  return <MemberList {...props} members={roots} archive={props.floor.live ? undefined : descendants} />;
 }
