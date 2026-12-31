@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import type { TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
-import { BOARD_ENTRY, FAUX_DRIVER, SKILL_ENTRY, waitFor } from "./pi-faux-harness.mjs";
+import { BOARD_ENTRY, FAUX_DRIVER, FAUX_WAIT_MS, SKILL_ENTRY, waitFor } from "./pi-faux-harness.mjs";
 
 export async function createIsolatedBoardFauxEnv(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), "hb-v2-e2e-"));
@@ -116,22 +116,31 @@ export default {
   }
 
   t.after(async () => {
-    try {
+    const errors: unknown[] = [];
+    const step = async (fn: () => void | Promise<void>) => {
+      try { await fn(); } catch (error) { errors.push(error); }
+    };
+    await step(() => {
       const stopped = stop(true);
+      assert.equal(stopped.status, 0, stopped.stderr);
+    });
+    await step(async () => {
       const listing = hc(["ls", "--all", "--json"]);
       assert.equal(listing.status, 0, listing.stderr);
       const ids = records(record(JSON.parse(listing.stdout)).terminals).flatMap(({ address, cwd }) =>
         (cwd === defaultWs || cwd === projWs) && typeof address === "string" && !address.includes("/") ? [address] : []);
       for (const id of ids) hc(["kill", id]);
       for (const id of ids) {
-        await waitFor(() => hc(["rm", id]).status === 0 || hc(["get", id, "--json"]).status !== 0, "cleanup " + id, 3000);
+        await waitFor(() => hc(["rm", id]).status === 0 || hc(["get", id, "--json"]).status !== 0, "cleanup " + id, FAUX_WAIT_MS);
       }
-      assert.equal(stopped.status, 0, stopped.stderr);
-    } finally {
+    });
+    await step(() => {
       const server = hc(["server", "stop", "--json"]);
-      rmSync(root, { recursive: true, force: true });
       assert.equal(server.status, 0, server.stderr);
-    }
+    });
+    await step(() => rmSync(root, { recursive: true, force: true }));
+    if (errors.length === 1) throw errors[0];
+    if (errors.length) throw new AggregateError(errors, "pi-faux-board teardown failed");
   });
 
   cli(["setup", "--home", defaultWs, "--with-router", "--with-supervisor", "--ignore-repos", "--json"], { cwd: defaultWs });

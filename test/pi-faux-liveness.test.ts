@@ -82,7 +82,7 @@ test("faux liveness revives a transcript-only child with one nudge and receives 
     await waitFor(() => fx.readLog(scenario.logFile)
       .filter(entry => entry.event === "received" && /\[HARNESS_NUDGE\]/.test(entry.message)).length === 1,
     "faux child receives nudge", 20000);
-    await waitFor(() => fx.hcGet(receipt.target)?.labels?.["bots.nudged_seq"] === "1", "nudged label", 10000);
+    await waitFor(() => fx.hcGet(receipt.target)?.labels?.["bots.nudged_seq"] === "1", "nudged label", 20000);
     await waitFor(() => {
       const child = fx.hcGet(receipt.target);
       const parentDetail = fx.hcGet(parent.address);
@@ -93,7 +93,7 @@ test("faux liveness revives a transcript-only child with one nudge and receives 
     }, "reply reaches parent through board nudge", 25000);
     await waitFor(() => fx.readLog(scenario.logFile)
       .some(entry => entry.event === "botsAction" && entry.args?.[0] === "reply" && entry.status === 0),
-    "reply action succeeds", 15000);
+    "reply action succeeds", 30000);
 
     await new Promise(resolvePromise => setTimeout(resolvePromise, 750));
     const log = fx.readLog(scenario.logFile);
@@ -134,7 +134,7 @@ test("faux liveness reports one STALLED to the owner when the child stays silent
     });
     const expected = `[STALLED] scope=${scope} target=${receipt.target} | 子代理在提醒后仍未回报，当前处于 idle，请检查 hc read ${receipt.target} 或用 bots send 介入。`;
     await waitFor(() => readOutput(parent.output).includes("[STALLED]"), "stalled notice reaches parent", 30000);
-    await waitFor(() => fx.hcGet(receipt.target)?.labels?.["bots.stalled_seq"] === "1", "stalled label", 10000);
+    await waitFor(() => fx.hcGet(receipt.target)?.labels?.["bots.stalled_seq"] === "1", "stalled label", 20000);
     const child = fx.hcGet(receipt.target);
     assert.equal(child?.labels?.["bots.nudged_seq"], "1");
     assert.equal(child?.labels?.["bots.stalled_seq"], "1");
@@ -168,8 +168,8 @@ test("faux liveness reports CRASHED immediately when a child exits after receivi
       botRef: "worker", sender: parent.address, task: "exit before reporting", scope, name: `${fx.prefix}-worker`,
     });
     const expected = `[CRASHED] scope=${scope} target=${receipt.target} exit=1 | 子代理在回报前已退出/异常，请检查并处理。`;
-    await waitFor(() => readOutput(parent.output).includes("[CRASHED]"), "crashed notice reaches parent", 15000);
-    await waitFor(() => fx.hcGet(receipt.target)?.labels?.["bots.stalled_seq"] === "1", "stalled label", 5000);
+    await waitFor(() => readOutput(parent.output).includes("[CRASHED]"), "crashed notice reaches parent", 30000);
+    await waitFor(() => fx.hcGet(receipt.target)?.labels?.["bots.stalled_seq"] === "1", "stalled label", 30000);
     const child = fx.hcGet(receipt.target);
     assert.equal(child?.state, "finished");
     assert.equal(child?.exit_code, 1);
@@ -212,10 +212,10 @@ test("pure launches work without centralized monitoring while reply and close st
     const reply = fx.command(["reply", "--result", "manual reply without board", "--json"], { sender: receipt.target });
     assert.equal(confirmedCollab(fx.workspace, reply).receipt.to, parent.address);
     await waitFor(() => readOutput(parent.output).includes("[RESULT] scope=" + scope + " | manual reply without board"),
-      "manual reply delivered without board", 10000);
+      "manual reply delivered without board", 20000);
     const closed = fx.command(["close", receipt.target, "--json"], { sender: parent.address });
     assert.equal(closed.status, 0, closed.stderr || closed.stdout);
-    await waitFor(() => fx.hcGet(receipt.target) === null, "no-board child cleanup", 10000);
+    await waitFor(() => fx.hcGet(receipt.target) === null, "no-board child cleanup", 20000);
   } finally {
     fx.cleanup();
   }

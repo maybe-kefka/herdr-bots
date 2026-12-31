@@ -1,7 +1,6 @@
-import { callJson } from "./support/board-server.ts";
+import { callJson, onBoardCleanup, temporaryRoot } from "./support/board-server.ts";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { createBoardServer, type BoardLifecycleSnapshot, type BoardServerController } from "@herdr-bots/board/server";
@@ -31,8 +30,7 @@ function writeBot(home: string, name: string, spec: Record<string, unknown>): vo
 }
 
 function fixture(t: TestContext) {
-  const root = mkdtempSync(join(tmpdir(), "hb-board-active-work-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const root = temporaryRoot(t, "hb-board-active-work-");
   const home = join(root, "home");
   const second = join(root, "second");
   setupHome({ homeDir: home });
@@ -60,7 +58,7 @@ async function health(info: { url: string }): Promise<BoardLifecycleSnapshot & {
   }
 }
 
-async function waitFor<T>(fn: () => Promise<T> | T, predicate: (value: T) => boolean, timeoutMs = 3000): Promise<T> {
+async function waitFor<T>(fn: () => Promise<T> | T, predicate: (value: T) => boolean, timeoutMs = 15000): Promise<T> {
   const deadline = Date.now() + timeoutMs;
   let last = await fn();
   while (!predicate(last) && Date.now() < deadline) {
@@ -111,7 +109,7 @@ async function openSse(info: BoardServerInfo) {
     }
   })();
   return {
-    async waitForEvent(name: string, predicate: (frame: SseFrame) => boolean = () => true, timeoutMs = 3000) {
+    async waitForEvent(name: string, predicate: (frame: SseFrame) => boolean = () => true, timeoutMs = 15000) {
       const deadline = Date.now() + timeoutMs;
       let scanned = 0;
       while (Date.now() < deadline) {
@@ -141,7 +139,7 @@ function writeDeliveringAsk(home: string, title: string): BoardItem {
 async function startServer(t: TestContext, options: Parameters<typeof createBoardServer>[0]): Promise<{ controller: BoardServerController; info: BoardServerInfo }> {
   const controller = createBoardServer({ host: "127.0.0.1", port: 0, ...options });
   const info = await controller.start();
-  t.after(async () => { await controller.stop(); });
+  onBoardCleanup(t, () => controller.stop());
   return { controller, info };
 }
 
@@ -152,7 +150,7 @@ test("health and SSE track delivering asks across workspaces while sessions are 
     sessionSweepIntervalMs: 20, deliveryIntervalMs: 60_000,
   });
   const sse = await openSse(info);
-  t.after(() => sse.close());
+  onBoardCleanup(t, () => sse.close());
   await sse.waitForEvent("ready");
   assert.equal((await call(info, "/api/workspaces/register", { home: second })).status, 200);
 

@@ -2,10 +2,9 @@ import assert from "node:assert/strict";
 import { useTaskContext } from "@herdr-bots/collab/task-context";
 import { createTaskRecord } from "@herdr-bots/collab/tasks";
 import { spawn, spawnSync } from "node:child_process";
-import fs, { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import fs, { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { DatabaseSync } from "node:sqlite";
-import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { boardServicePaths } from "@herdr-bots/board/client/paths";
@@ -15,12 +14,12 @@ import { buildLaunchPlan, initBot, setupHome } from "@herdr-bots/board/runner";
 import { createBoardServer } from "@herdr-bots/board/server";
 import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
 import { installFakeHc } from "./support/fake-hc.mjs";
+import { temporaryRoot } from "./support/board-server.ts";
 
 const BIN = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "board.mjs");
 
 function fixture(t: TestContext) {
-  const root = mkdtempSync(join(tmpdir(), "hb-board-config-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const root = temporaryRoot(t, "hb-board-config-");
   const home = join(root, "home");
   setupHome({ homeDir: home });
   initBot("helper", { homeOpts: home, callerCwd: home });

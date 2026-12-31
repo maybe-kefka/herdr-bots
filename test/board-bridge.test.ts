@@ -5,7 +5,7 @@ import { createServer } from "node:http";
 import test from "node:test";
 import { promisify } from "node:util";
 import { boardBridge } from "@herdr-bots/board/client/board-client";
-import { cleanEnv, fixture, startController } from "./support/board-server.ts";
+import { cleanEnv, fixture, onBoardCleanup, startController } from "./support/board-server.ts";
 import { installFakeHc } from "./support/fake-hc.mjs";
 
 test("a disabled bridge skips both terminal and HTTP probes, while an offline preview stays detached", async t => {
@@ -17,7 +17,7 @@ test("a disabled bridge skips both terminal and HTTP probes, while an offline pr
     res.writeHead(503).end();
   });
   server.listen(0, "127.0.0.1");
-  t.after(() => { server.close(); });
+  onBoardCleanup(t, () => { server.close(); });
   await once(server, "listening");
   const address = server.address();
   assert.ok(address && typeof address !== "string");
@@ -88,7 +88,7 @@ test("port discovery rejects health from a different listener even when its inst
   const health = { ok: true, home, port: info.port, pid: info.pid };
   const server = createServer((_, res) => res.end(JSON.stringify(health)));
   server.listen(0, "127.0.0.1");
-  t.after(() => { server.close(); });
+  onBoardCleanup(t, () => { server.close(); });
   await once(server, "listening");
   const address = server.address();
   assert.ok(address && typeof address !== "string");

@@ -1,23 +1,22 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { networkInterfaces, tmpdir } from "node:os";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { networkInterfaces } from "node:os";
 import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
 import {
-  loadConfig, resolveBoardConfig, resolveBoardHost, resolveBoardSettings, resolveSettings,
-} from "@herdr-bots/board/config";
+  loadConfig, resolveBoardConfig, resolveBoardHost, resolveBoardSettings, resolveSettings } from "@herdr-bots/board/config";
 import { baseUrlFor, discoverBoard, tokenUrlFor } from "@herdr-bots/board/client/discovery";
 import { createBoardServer } from "@herdr-bots/board/server";
 import { buildLaunchPlan, initBot, setupHome } from "@herdr-bots/board/runner";
 import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
 import { installFakeHc } from "./support/fake-hc.mjs";
+import { onBoardCleanup, temporaryRoot } from "./support/board-server.ts";
 
 const BIN = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "board.mjs");
 
 function fixture(t: TestContext) {
-  const root = mkdtempSync(join(tmpdir(), "hb-board-fields-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const root = temporaryRoot(t, "hb-board-fields-");
   const home = join(root, "home");
   setupHome({ homeDir: home });
   initBot("helper", { homeOpts: home, callerCwd: home });
@@ -379,7 +378,7 @@ test("non-loopback bind, publicUrl URLs, auth/CSRF/SSE and configured-host disco
     home, host: ip, port: 0, publicUrl, hcEnabled: true, env,
   });
   const info = await controller.start();
-  t.after(async () => { await controller.stop(); });
+  onBoardCleanup(t, () => controller.stop());
   assert.equal(info.host, ip);
   assert.equal(info.publicUrl, publicUrl);
   assert.equal(info.url, publicUrl);

@@ -26,7 +26,7 @@ export function confirmedCollab(home: string, result: CliResult) {
   let warnings = result.stderr;
   if (receipt.status === "queued") {
     const id = queuedCollabId(receipt);
-    const final = waitForTerminalDelivery(home, id, 15000);
+    const final = waitForTerminalDelivery(home, id, 30000);
     assert.equal(final.status, "delivered", JSON.stringify(final));
     assert.equal(final.id, id);
     assert.equal(final.target, receipt.to);

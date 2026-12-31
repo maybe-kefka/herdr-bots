@@ -1,10 +1,9 @@
-import { callJson } from "./support/board-server.ts";
+import { callJson, onBoardCleanup, temporaryRoot } from "./support/board-server.ts";
 import { bindTaskWorker } from "@herdr-bots/collab/task-workers";
 import type { BoardItem } from "@herdr-bots/protocol/types";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { createBoardServer, type BoardServerController } from "@herdr-bots/board/server";
@@ -48,7 +47,7 @@ function writeBot(home: string, name: string, spec: Record<string, unknown>) {
   writeFileSync(join(dir, "AGENTS.md"), `# ${name}\n`);
 }
 
-async function waitFor<T>(label: string, probe: () => T | Promise<T>, timeoutMs = 4000): Promise<T> {
+async function waitFor<T>(label: string, probe: () => T | Promise<T>, timeoutMs = 15000): Promise<T> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
     try {
@@ -61,8 +60,7 @@ async function waitFor<T>(label: string, probe: () => T | Promise<T>, timeoutMs 
 }
 
 async function createFixture(t: TestContext) {
-  const root = mkdtempSync(join(tmpdir(), "hb-task-ask-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const root = temporaryRoot(t, "hb-task-ask-");
   const fake = installFakeHc(root);
   const home = join(root, "home");
   setupHome({ homeDir: home });
@@ -97,7 +95,7 @@ async function createFixture(t: TestContext) {
     launchExecutor,
   });
   const info = await controller.start();
-  t.after(async () => { await controller.stop(); });
+  onBoardCleanup(t, () => controller.stop());
   return { root, home, fake, baseEnv, launches, controller, info };
 }
 

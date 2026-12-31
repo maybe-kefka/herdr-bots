@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { boardBridge } from "@herdr-bots/board/client/board-client";
 import { discoverCommandBoard } from "@herdr-bots/board/client/command-board";
-import { cleanEnv, fixture, startController } from "./support/board-server.ts";
+import { cleanEnv, fixture, onBoardCleanup, startController } from "./support/board-server.ts";
 import { installFakeHc } from "./support/fake-hc.mjs";
 import { writeBot } from "./support/task-handoff.ts";
 
@@ -114,7 +114,7 @@ test("a manually started Board receives workspace registrations and Inbox notifi
     if (request.socket.localPort === info.port && request.url) requests.push(request.url);
   };
   http.subscribe(record);
-  t.after(() => { http.unsubscribe(record); });
+  onBoardCleanup(t, () => { http.unsubscribe(record); });
   const add = (...flags: string[]) => json("artifact", "add", "https://example.org", "--name", "docs", ...flags);
   const ask = () => json("ask", "--title", "Preview", "--artifact", "docs", "--field", "ok:text:OK");
   const reply = (id: string) => json("inbox", "reply", id, "--no-send", "--answer", "ok=yes");

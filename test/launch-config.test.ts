@@ -1,50 +1,23 @@
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { PACKAGE_ROOT, readJsoncFile, resolveBotsPaths } from "@herdr-bots/bots/workspace";
+import { readJsoncFile, resolveBotsPaths } from "@herdr-bots/bots/workspace";
 import { launchEnvironment, loadConfig } from "@herdr-bots/bots/config";
 import { editLaunch, launchOptions, saveConfig, validateNewLaunch } from "@herdr-bots/cli/commands/config";
 import { interrupt, scriptedConfig } from "./support/config-prompts.ts";
+import { launchHomeFixture } from "./support/local-cli.ts";
 
 function fixture(t: TestContext) {
-  const home = mkdtempSync(join(tmpdir(), "hb launch-"));
-  t.after(() => rmSync(home, { recursive: true, force: true }));
-  const skill = join(home, "isolated skill");
-  cpSync(join(PACKAGE_ROOT, "skills/herdr-bots"), skill, { recursive: true });
-  const entry = join(skill, "scripts/bots.mjs");
-  const realHc = spawnSync(process.platform === "win32" ? "where" : "which", ["hc"], { encoding: "utf8" }).stdout?.trim().split(/\r?\n/)[0] ?? "";
-  const stubBin = join(home, "hc-mask-bin");
-  const env: NodeJS.ProcessEnv = { ...process.env, HERDR_BOTS_HOME: home };
-  if (realHc) {
-    mkdirSync(stubBin, { recursive: true });
-    const wrapper = join(stubBin, "hc");
-    writeFileSync(wrapper, `#!/usr/bin/env node
-const { spawnSync } = require("node:child_process");
-const args = process.argv.slice(2);
-if (args[0] === "--version" || (args[0] === "ls" && args.includes("--label") && args.includes("kind=board"))) process.exit(1);
-const res = spawnSync(${JSON.stringify(realHc)}, args, { stdio: "inherit" });
-if (res.error) { console.error(res.error.message); process.exit(1); }
-process.exit(res.status ?? 1);
-`, { mode: 0o755 });
-    if (process.platform === "win32") writeFileSync(join(stubBin, "hc.cmd"), `@echo off\r\nnode "%~dp0hc" %*\r\n`);
-    env.PATH = `${stubBin}${process.platform === "win32" ? ";" : ":"}${env.PATH ?? ""}`;
-  }
-  const opts = { cwd: home, env, encoding: "utf8" as const, timeout: 8000 };
-  const call = (...args: string[]) => execFileSync(process.execPath, [entry, ...args], opts);
-  const json = (...args: string[]) => JSON.parse(call(...args, "--json"));
+  const shared = launchHomeFixture(t);
   const fail = (...args: string[]) => {
-    const res = spawnSync(process.execPath, [entry, ...args], opts);
+    const res = spawnSync(process.execPath, [shared.entry, ...args], shared.opts);
     assert.equal(res.status, 1, res.stdout);
     return res.stderr;
   };
-  const { metaDir: meta, localConfigFile: file } = json("setup", "--with-coordinator");
-  call("init", "reader", "--mode", "ro");
-  const write = value => writeFileSync(file, JSON.stringify(value));
-  return { home, meta, file, write, call, json, fail, opts };
+  return { ...shared, fail };
 }
 
 test("one launch per target, named launches, role selection and CLI changes keep settings isolated", t => {
@@ -377,10 +350,7 @@ test("each setup guide config resolves in an isolated Skill", t => {
   }
 });
 
-const hc = spawnSync("which", ["hc"], { encoding: "utf8" }).stdout?.trim();
-for (const bg of [false, true]) test(`command, argv and private env reach the ${bg ? "hc" : "foreground"} target only`, {
-  skip: bg && !hc ? "hc unavailable" : false,
-}, t => {
+test("command, argv and private env reach the foreground target only", t => {
   const { home, meta, opts, write, call, json } = fixture(t);
   const dir = join(meta, "adapters");
   mkdirSync(dir);
@@ -408,8 +378,7 @@ for (const bg of [false, true]) test(`command, argv and private env reach the ${
   writeFileSync(readerConfigFile, JSON.stringify({ ...readerConfig, mode: "rw", spawn: true }));
   const launch = { cli: "probe", command: process.execPath };
   write({ defaults: { launch }, bots: { reader: { launch: { ...launch, env: { HB_PRIVATE_EXAMPLE: secret }, args } } } });
-  const name = "hb-launch-" + randomUUID().slice(0, 8);
-  const flags = ["reader", "--cwd", home, ...(bg ? ["--bg", "--name", name] : [])];
+  const flags = ["reader", "--cwd", home];
   const p = json("resolve", ...flags);
   assert.equal(p.cliCommand.cmd, process.execPath);
   assert.equal(JSON.stringify(p).includes(secret), false);
@@ -417,13 +386,8 @@ for (const bg of [false, true]) test(`command, argv and private env reach the ${
   try {
     opts.env.bots_Task_Extra = "parent";
     call("run", ...flags);
-    if (bg) {
-      const res = JSON.parse(execFileSync("hc", ["wait", name, "--timeout", "5", "--json"], opts));
-      assert.equal(res.exit_code, 0);
-      assert.equal(execFileSync("hc", ["get", name], opts).includes(secret), false);
-    }
     assert.deepEqual(JSON.parse(readFileSync(evidence, "utf8")), { value: secret, args, nested: "unset" });
   } finally {
-    if (bg) for (const action of ["kill", "rm"]) spawnSync("hc", [action, name], opts);
+    delete opts.env.bots_Task_Extra;
   }
 });

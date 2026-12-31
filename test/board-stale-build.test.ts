@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { createBoardServer } from "@herdr-bots/board/server";
@@ -9,6 +8,7 @@ import { lifecycleFromHealth } from "@herdr-bots/board/lifecycle";
 import { readBoardServerInfo } from "@herdr-bots/board/client/discovery";
 import { setupHome } from "@herdr-bots/board/runner";
 import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
+import { onBoardCleanup, temporaryRoot } from "./support/board-server.ts";
 
 const BIN = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "board.mjs");
 const SKILL_DIR = join(PACKAGE_ROOT, "skills", "herdr-bots");
@@ -26,8 +26,7 @@ function fixture(t: TestContext, assetContent: Record<string, string> = {
   "app.js": "console.log('board-app-v1');",
   "styles.css": "body { color: #111; }",
 }) {
-  const root = mkdtempSync(join(tmpdir(), "hb-board-stale-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const root = temporaryRoot(t, "hb-board-stale-");
   const home = join(root, "home");
   setupHome({ homeDir: home });
   const assetsDir = join(root, "assets");
@@ -41,7 +40,7 @@ function fixture(t: TestContext, assetContent: Record<string, string> = {
 async function startBoard(t: TestContext, options: Parameters<typeof createBoardServer>[0]) {
   const controller = createBoardServer({ host: "127.0.0.1", port: 0, hcEnabled: false, ...options });
   const info = await controller.start();
-  t.after(async () => { await controller.stop(); });
+  onBoardCleanup(t, () => controller.stop());
   return { controller, info };
 }
 
@@ -55,7 +54,7 @@ async function healthOf(info: { url: string }): Promise<Record<string, unknown>>
   return await response.json() as Record<string, unknown>;
 }
 
-async function waitFor<T>(fn: () => Promise<T> | T, predicate: (value: T) => boolean, timeoutMs = 3000): Promise<T> {
+async function waitFor<T>(fn: () => Promise<T> | T, predicate: (value: T) => boolean, timeoutMs = 15000): Promise<T> {
   const deadline = Date.now() + timeoutMs;
   let last = await fn();
   while (!predicate(last) && Date.now() < deadline) {
@@ -107,7 +106,7 @@ async function openSse(info: { url: string; token: string }) {
   return {
     frames,
     get ended() { return ended; },
-    async waitForEvent(name: string, predicate: (frame: SseFrame) => boolean = () => true, timeoutMs = 4000) {
+    async waitForEvent(name: string, predicate: (frame: SseFrame) => boolean = () => true, timeoutMs = 15000) {
       const deadline = Date.now() + timeoutMs;
       let scanned = 0;
       while (Date.now() < deadline) {
@@ -219,8 +218,7 @@ test("deleting or replacing monitored assets and backend entry flips staleBuild 
   writeFileSync(first.backendFile, "export const backend = 'v2-replaced';\n");
   await waitFor(() => healthOf(replaceServer.info), value => value.staleBuild === true);
 
-  const deletedRoot = mkdtempSync(join(tmpdir(), "hb-board-stale-delete-"));
-  t.after(() => rmSync(deletedRoot, { recursive: true, force: true }));
+  const deletedRoot = temporaryRoot(t, "hb-board-stale-delete-");
   const deletedHome = join(deletedRoot, "home");
   setupHome({ homeDir: deletedHome });
   const deletedAssets = join(deletedRoot, "assets");
@@ -251,7 +249,7 @@ test("connected SSE client learns about drift through a lifecycle frame without 
     buildCheckTtlMs: 0, buildMonitorIntervalMs: 20,
   });
   const sse = await openSse(info);
-  t.after(() => sse.close());
+  onBoardCleanup(t, () => sse.close());
 
   const ready = await sse.waitForEvent("ready");
   assert.equal((ready.json.lifecycle as Record<string, unknown>).staleBuild, false);
@@ -259,7 +257,7 @@ test("connected SSE client learns about drift through a lifecycle frame without 
   assert.equal(initialLifecycle.json.staleBuild, false);
 
   writeFileSync(join(assetsDir, "app.js"), "console.log('board-app-v2-drift');\n");
-  const drifted = await sse.waitForEvent("lifecycle", frame => frame.json.staleBuild === true, 3000);
+  const drifted = await sse.waitForEvent("lifecycle", frame => frame.json.staleBuild === true, 15000);
   assert.equal(drifted.json.staleBuild, true);
   assert.equal(drifted.json.reason, "update");
   assert.equal(sse.ended, false, "SSE stream must stay open across drift updates");
@@ -307,13 +305,12 @@ test("board status exposes staleBuild in JSON and prints the restart hint only w
 });
 
 test("packaged skill snapshots assets and monitors its actual bundled server chunk", async t => {
-  const root = mkdtempSync(join(tmpdir(), "hb-board-stale-packaged-"));
+  const root = temporaryRoot(t, "hb-board-stale-packaged-");
   let child: ReturnType<typeof spawn> | null = null;
-  t.after(() => {
+  onBoardCleanup(t, () => {
     if (child && child.exitCode === null) {
       try { child.kill("SIGKILL"); } catch { /* already gone */ }
     }
-    rmSync(root, { recursive: true, force: true });
   });
   const skill = join(root, "herdr-bots");
   cpSync(SKILL_DIR, skill, { recursive: true });
@@ -330,7 +327,7 @@ test("packaged skill snapshots assets and monitors its actual bundled server chu
   ], { cwd: home, env, stdio: ["ignore", "pipe", "pipe"] });
   let stderr = "";
   child.stderr!.on("data", chunk => { stderr += chunk; });
-  const info = await waitFor(() => readBoardServerInfo(home), value => Boolean(value), 8000);
+  const info = await waitFor(() => readBoardServerInfo(home), value => Boolean(value), 15000);
   assert.ok(info, `packaged board did not start: ${stderr}`);
   const base = `http://127.0.0.1:${info!.port}`;
   const originalApp = readFileSync(join(skill, "scripts", "assets", "board", "app.js"), "utf8");

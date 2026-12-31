@@ -1,10 +1,9 @@
-import { callJson, records } from "./support/board-server.ts";
+import { callJson, onBoardCleanup, records, temporaryRoot } from "./support/board-server.ts";
 import { createTaskRecord } from "@herdr-bots/collab/tasks";
 import { currentTaskOwner, taskWorkers, type TaskWorkerRole } from "@herdr-bots/protocol/tasks";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { createBoardServer, type BoardServerController } from "@herdr-bots/board/server";
@@ -47,8 +46,7 @@ function writeBot(home: string, name: string, spec: Record<string, unknown>) {
 }
 
 function fixture(t: TestContext) {
-  const root = mkdtempSync(join(tmpdir(), "hb-tasks-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const root = temporaryRoot(t, "hb-tasks-");
   const fake = installFakeHc(root);
   const home = join(root, "home");
   const second = join(root, "second");
@@ -87,7 +85,7 @@ async function startServer(t: TestContext, options: Parameters<typeof createBoar
     host: "127.0.0.1", port: 0, ...options,
   });
   const info = await controller.start();
-  t.after(async () => { await controller.stop(); });
+  onBoardCleanup(t, () => controller.stop());
   return { controller, info };
 }
 

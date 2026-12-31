@@ -1,4 +1,4 @@
-import type { JobRecord } from "@herdr-bots/bots/runner";
+import { formatExitLabel, type JobRecord } from "@herdr-bots/bots/runner";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -270,5 +270,55 @@ setInterval(() => {}, 1000);
   } finally {
     if (alive(wrapper.pid)) process.kill(wrapper.pid as number, "SIGKILL");
     if (alive(unrelated.pid)) process.kill(unrelated.pid as number, "SIGKILL");
+  }
+});
+
+test("formatExitLabel reports a running job without an exit or signal as unknown", t => {
+  const fx = createDirectFixture(t);
+  const record = (overrides: Partial<JobRecord>) => baseRecord(fx.jobsDir, overrides);
+  assert.equal(formatExitLabel(record({ status: "running", exitCode: null, signal: null })), "-");
+  assert.equal(formatExitLabel(record({ status: "exited", exitCode: 0, signal: null })), "0");
+  assert.equal(formatExitLabel(record({ status: "failed", exitCode: 1, signal: null })), "1");
+  assert.equal(formatExitLabel(record({ status: "stopped", exitCode: null, signal: "SIGTERM" })), "SIGTERM");
+  assert.equal(formatExitLabel(record({ status: "exited", exitCode: null, signal: null })), "failed");
+  assert.equal(formatExitLabel(record({ status: "failed", exitCode: null, signal: null })), "failed");
+});
+
+test("bots exec started and ls print exit=- while a job is still running", async t => {
+  const fx = createDirectFixture(t);
+  const started = fx.cli([
+    "exec", "--home", fx.home, "--name", "running-label", "--",
+    process.execPath, "-e", 'process.stdout.write("alive\\n"); setInterval(() => {}, 1000);',
+  ], { HC_TERMINAL_ID: "t-owner-run" });
+  assert.equal(started.status, 0, started.stderr || started.stdout);
+  const match = started.stdout.match(/^started (\S+) /m);
+  assert.ok(match, started.stdout);
+  const jobId = match[1];
+  const running = await waitFor("running direct job metadata", () => {
+    const meta = fx.readMeta(jobId);
+    return meta.status === "running" && meta.pid && meta.supervisorPid ? meta : null;
+  });
+  try {
+    assert.match(started.stdout, /^started \S+ name=running-label status=running exit=- /m);
+    assert.equal(started.stdout.includes("exit=failed"), false, started.stdout);
+
+    const plain = fx.cli(["exec", "ls", "--home", fx.home]);
+    assert.equal(plain.status, 0, plain.stderr || plain.stdout);
+    const line = plain.stdout.split("\n").find(entry => entry.includes(` ${jobId} name=running-label `));
+    assert.ok(line, plain.stdout);
+    assert.match(line, / status=running exit=- log=/);
+    assert.equal(plain.stdout.includes("exit=failed"), false, plain.stdout);
+
+    const json = fx.cli(["exec", "ls", "--home", fx.home, "--json"]);
+    assert.equal(json.status, 0, json.stderr || json.stdout);
+    const listed = (JSON.parse(json.stdout) as JobRecord[]).find(job => job.jobId === jobId);
+    assert.ok(listed, json.stdout);
+    assert.equal(listed.status, "running");
+    assert.equal(listed.exitCode, null);
+    assert.equal(formatExitLabel(listed), "-");
+  } finally {
+    fx.cli(["exec", "stop", jobId, "--home", fx.home, "--json"], { HC_TERMINAL_ID: "t-owner-run" });
+    await waitDead(running.pid);
+    await waitDead(running.supervisorPid);
   }
 });

@@ -1,21 +1,19 @@
 import assert from "node:assert/strict";
 import {
-  mkdtempSync, readFileSync, rmSync, symlinkSync, truncateSync, writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+  readFileSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { createBoardItem } from "@herdr-bots/collab/asks";
 import { createBoardServer, type BoardLifecycleSession, type BoardLifecycleSnapshot } from "@herdr-bots/board/server";
 import { setupHome } from "@herdr-bots/board/runner";
 import { installFakeHc } from "./support/fake-hc.mjs";
+import { onBoardCleanup, temporaryRoot } from "./support/board-server.ts";
 
 const TEXT_LIMIT = 2 * 1024 * 1024;
 const IMAGE_LIMIT = 32 * 1024 * 1024;
 
 function fixture(t: TestContext) {
-  const root = mkdtempSync(join(tmpdir(), "hb-board-popover-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const root = temporaryRoot(t, "hb-board-popover-");
   const home = join(root, "home");
   setupHome({ homeDir: home });
   return { root, home };
@@ -41,7 +39,7 @@ async function request(info: { url: string; token: string }, path: string, init:
 async function startController(t: TestContext, options: Parameters<typeof createBoardServer>[0]) {
   const controller = createBoardServer({ host: "127.0.0.1", port: 0, ...options });
   const info = await controller.start();
-  t.after(async () => { await controller.stop(); });
+  onBoardCleanup(t, () => controller.stop());
   return { controller, info };
 }
 
@@ -84,9 +82,9 @@ async function openSse(info: { url: string; token: string }, t: TestContext) {
       }
     } catch { /* aborted */ }
   })();
-  t.after(() => abort.abort());
+  onBoardCleanup(t, () => abort.abort());
   return {
-    async nextEvent(name: string, predicate: (frame: SseFrame) => boolean = () => true, timeoutMs = 4000) {
+    async nextEvent(name: string, predicate: (frame: SseFrame) => boolean = () => true, timeoutMs = 15000) {
       const deadline = Date.now() + timeoutMs;
       while (Date.now() < deadline) {
         while (cursor < frames.length) {

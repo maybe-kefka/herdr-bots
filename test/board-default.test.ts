@@ -1,33 +1,30 @@
 import assert from "node:assert/strict";
 import { dirname, join } from "node:path";
 import {
-  existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+  existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import test, { type TestContext } from "node:test";
 import {
-  buildLaunchPlan, executeLaunchPlan, initBot, setupHome,
-} from "@herdr-bots/board/runner";
+  buildLaunchPlan, executeLaunchPlan, initBot, setupHome } from "@herdr-bots/board/runner";
 import { isTopLevelLaunch } from "@herdr-bots/bots/runner";
 import { readBoardServerInfo } from "@herdr-bots/board/client/discovery";
 import { createBoardServer } from "@herdr-bots/board/server";
 import { startBoardBackground, stopBoard } from "@herdr-bots/board/lifecycle";
 import { installFakeHc } from "./support/fake-hc.mjs";
+import { onBoardCleanup, temporaryRoot } from "./support/board-server.ts";
 
 
 function fixture(t: TestContext, names: string[] = ["home"]) {
-  const root = mkdtempSync(join(tmpdir(), "hb-board-default-"));
+  const root = temporaryRoot(t, "hb-board-default-");
   const homes = names.map(name => join(root, name));
   for (const home of homes) setupHome({ homeDir: home });
   const fake = installFakeHc(root);
-  t.after(() => {
+  onBoardCleanup(t, () => {
     for (const home of homes) {
       const server = readBoardServerInfo(home);
       if (server) {
         try { process.kill(server.pid, "SIGKILL"); } catch { /* already gone */ }
       }
     }
-    rmSync(root, { recursive: true, force: true });
   });
   return { root, homes, fake };
 }
@@ -573,7 +570,7 @@ test("board aggregation includes registered workspaces and child terminals with 
   });
   const controller = createBoardServer({ home: homeA, host: "127.0.0.1", port: 0, hcEnabled: true, env: fakeEnv });
   const info = await controller.start();
-  t.after(async () => { await controller.stop(); });
+  onBoardCleanup(t, () => controller.stop());
   const get = async (path: string) => {
     const response = await fetch(`${info.url}${path}`, { headers: { Authorization: `Bearer ${info.token}` } });
     assert.equal(response.status, 200);

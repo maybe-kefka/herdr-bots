@@ -29,6 +29,8 @@
     "prepare": "npm run build",
     "test": "npm run build && node ./scripts/run-tests.mjs",
     "test:only": "node ./scripts/run-tests.mjs",
+    "test:fast": "node ./scripts/run-tests.mjs --suite fast",
+    "test:e2e": "node ./scripts/run-tests.mjs --suite e2e",
     "bots": "node ./skills/herdr-bots/scripts/bots.mjs",
     "board": "node ./skills/herdr-bots/scripts/board.mjs"
   },

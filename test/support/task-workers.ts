@@ -1,13 +1,13 @@
 import { currentTaskOwner, taskWorkers, type TaskRecord } from "@herdr-bots/protocol/tasks";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
 import { setupHome } from "@herdr-bots/board/runner";
 import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
 import { installFakeHc } from "./fake-hc.mjs";
+import { temporaryRoot } from "./board-server.ts";
 
 const BIN = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "board.mjs");
 
@@ -47,8 +47,7 @@ export function writeTeam(metaDir: string, name: string) {
 }
 
 export function fixture(t: TestContext) {
-  const root = mkdtempSync(join(tmpdir(), "hb-task-workers-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const root = temporaryRoot(t, "hb-task-workers-");
   const fake = installFakeHc(root);
   const home = join(root, "home");
   const work = join(root, "work");

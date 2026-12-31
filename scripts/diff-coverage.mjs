@@ -6,6 +6,9 @@ import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { changes, git, runTests } from "./changed-tests.mjs";
+import { ensureTmpdir } from "./tmpdir.mjs";
+
+ensureTmpdir();
 
 function collect(files) {
   const coverageDir = mkdtempSync(join(tmpdir(), "diff-coverage-"));
@@ -42,6 +45,17 @@ function changedSources({ tree, files, untracked }) {
     if (lines.size) sources.set(file, lines);
   }
   return sources;
+}
+
+function readLcovDir(dir) {
+  let names;
+  try {
+    names = readdirSync(dir).filter(name => name.endsWith(".info")).sort();
+  } catch (error) {
+    throw new Error(`Cannot read LCOV directory ${dir}: ${error instanceof Error ? error.message : error}`);
+  }
+  if (!names.length) throw new Error(`No LCOV .info files in ${dir}`);
+  return names.map(name => readFileSync(join(dir, name), "utf8")).join("\n");
 }
 
 function parseLcov(text) {
@@ -165,14 +179,28 @@ function report(sources, records, threshold) {
   if (percent < threshold) process.exitCode = 1;
 }
 
-const { values } = parseArgs({ options: { base: { type: "string" }, lcov: { type: "string" }, threshold: { type: "string" } } });
+const { values } = parseArgs({ options: {
+  base: { type: "string" }, lcov: { type: "string" }, "lcov-dir": { type: "string" }, threshold: { type: "string" },
+} });
+if (values.lcov !== undefined && values["lcov-dir"] !== undefined) {
+  throw new Error("--lcov and --lcov-dir are mutually exclusive");
+}
 const raw = values.threshold ?? process.env.DIFF_COVERAGE_THRESHOLD ?? "80";
 if (!/^\d+(?:\.\d+)?$/.test(raw) || Number(raw) > 100) throw new Error("Threshold must be a percentage from 0 to 100");
 const diff = changes(values.base);
 const sources = changedSources(diff);
 const mappings = mapSources(sources);
-const collected = values.lcov === undefined;
-const records = sources.size ? parseLcov(collected ? collect(diff.files) : readFileSync(values.lcov, "utf8")) : new Map();
+const externalDir = values["lcov-dir"];
+const collected = values.lcov === undefined && externalDir === undefined;
+let records = new Map();
+if (!sources.size) {
+  if (externalDir !== undefined) {
+    records = parseLcov(readLcovDir(externalDir));
+    if (![...records.values()].some(hits => hits.size)) throw new Error("No LCOV line data collected");
+  }
+} else if (collected) records = parseLcov(collect(diff.files));
+else if (externalDir !== undefined) records = parseLcov(readLcovDir(externalDir));
+else records = parseLcov(readFileSync(values.lcov, "utf8"));
 mapDistRecords(mappings, records);
-if (collected && sources.size) countUnloadedModules(sources, records);
+if ((collected || externalDir !== undefined) && sources.size) countUnloadedModules(sources, records);
 report(sources, records, Number(raw));

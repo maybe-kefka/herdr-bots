@@ -22,7 +22,7 @@ test("faux A10.1 startup failure and early exit remove pure watchers and retain 
       return screen.includes("[DISPATCH]")
         && screen.includes(`target=${failed.target}`)
         && screen.includes(`Inspect hc get/read ${failed.target}`);
-    }, "owner dispatch failure notice", 15000);
+    }, "owner dispatch failure notice", 30000);
     const screen = fx.hcRead(parent.address);
     assert.match(screen, /\[DISPATCH\][^\n]*reason=[^\n]+/);
     assert.equal(fx.hcGet(parent.address)?.labels?.["bots.inbox_seq"], undefined);
@@ -43,7 +43,7 @@ test("faux A10.1 startup failure and early exit remove pure watchers and retain 
     const watcherLog = await waitFor(() => {
       const text = fx.hcRead(watched.watcher);
       return text.includes("Inspect hc get/read") ? text : null;
-    }, "retained watcher failure log", 15000);
+    }, "retained watcher failure log", 30000);
     assert.ok(watcherLog.includes(watched.target));
     await waitFor(() => fx.hcGet(watched.target)?.state === "finished", "early-exit target finished");
 
@@ -56,7 +56,7 @@ test("faux A10.1 startup failure and early exit remove pure watchers and retain 
     await waitFor(() => {
       const text = fx.hcRead(parent.address);
       return text.includes(`target=${earlyPure.target}`) && text.includes(`Inspect hc get/read ${earlyPure.target}`);
-    }, "early exit dispatch notice", 15000);
+    }, "early exit dispatch notice", 30000);
     assert.match(fx.hcRead(parent.address), new RegExp(`target=${earlyPure.target}[^\\n]*reason=`));
   } finally {
     fx.cleanup();
@@ -77,14 +77,14 @@ test("faux A10.2 silent idle keeps inbox_seq visible without progress", {
       botRef: "worker", sender: parent.address, task: "silent task",
       scope: `${fx.prefix}-silent`, name: `${fx.prefix}-silent`,
     });
-    await waitFor(() => fx.hcGet(receipt.watcher) === null, "pure watcher auto-remove", 15000);
+    await waitFor(() => fx.hcGet(receipt.watcher) === null, "pure watcher auto-remove", 30000);
     await waitFor(() => {
       const child = fx.hcGet(receipt.target);
       const log = fx.readLog(scenario.logFile);
       return child?.labels?.["bots.inbox_seq"] === "1"
         && log.some(entry => entry.event === "assistantText" && String(entry.text).includes("pondering"))
         && log.some(entry => entry.event === "turnComplete");
-    }, "silent idle turn complete", 15000);
+    }, "silent idle turn complete", 30000);
     const child = fx.hcGet(receipt.target);
     assert.equal(child?.state, "live");
     assert.equal(child?.labels?.["bots.inbox_seq"], "1");
@@ -169,7 +169,7 @@ test("faux A10.3 routing and cleanup safety boundaries are enforced", {
     const childActions = await waitFor(() => {
       const actions = fx.readLog(childScenario.logFile).filter(entry => entry.event === "botsAction");
       return actions.length === 2 ? actions : null;
-    }, "child owner-report actions", 15000);
+    }, "child owner-report actions", 30000);
     assert.equal(childActions[0].status, 1);
     assert.match(`${childActions[0].stderr}${childActions[0].stdout}`, /ancestor|owner/i);
     assert.equal(childActions[1].status, 0);
@@ -179,7 +179,7 @@ test("faux A10.3 routing and cleanup safety boundaries are enforced", {
       return p?.labels?.["bots.inbox_seq"] === "1"
         && c?.labels?.["bots.progress_seq"] === "1"
         && c?.labels?.["bots.state"] === "sent";
-    }, "legitimate child to owner send", 15000);
+    }, "legitimate child to owner send", 30000);
     assert.match(parentScreenStable(), /legit child report/);
     assert.ok(fx.hcGet(parent.address));
 
@@ -196,7 +196,7 @@ test("faux A10.3 routing and cleanup safety boundaries are enforced", {
     assert.ok(fx.hcGet(outsider.address));
 
     const finished = fx.runRawTerminal(process.execPath, ["-e", "process.exit(0)"], { label: "finished", labels: { owner: parent.address } });
-    await waitFor(() => fx.hcGet(finished.address)?.state === "finished", "raw finished target", 10000);
+    await waitFor(() => fx.hcGet(finished.address)?.state === "finished", "raw finished target", 20000);
     const finishedSend = fx.command(["send", finished.address, "hi", "--json"], { sender: parent.address, expectFail: true });
     assert.equal(finishedSend.status, 1);
     assert.match(finishedSend.stderr, /not live/i);
@@ -246,9 +246,9 @@ test("faux A10.3 routing and cleanup safety boundaries are enforced", {
     });
     const leafAddress = await waitFor(() => fx.findByName(`${fx.prefix}-leaf`), "faux leaf terminal", 20000);
     await waitFor(() => fx.hcGet(leafAddress) && fx.hcGet(mid.target), "mid and leaf live");
-    await waitFor(() => fx.hcGet(leafAddress)?.labels?.["bots.inbox_seq"] === "1", "leaf initial task delivered", 15000);
-    await waitFor(() => fx.hcListByLabel(`target=${leafAddress}`).length === 0, "leaf pure watcher removed", 15000);
-    await waitFor(() => fx.hcListByLabel(`target=${mid.target}`).length === 0, "mid pure watcher removed", 15000);
+    await waitFor(() => fx.hcGet(leafAddress)?.labels?.["bots.inbox_seq"] === "1", "leaf initial task delivered", 30000);
+    await waitFor(() => fx.hcListByLabel(`target=${leafAddress}`).length === 0, "leaf pure watcher removed", 30000);
+    await waitFor(() => fx.hcListByLabel(`target=${mid.target}`).length === 0, "mid pure watcher removed", 30000);
     const blockedTree = fx.command(["close", mid.target, "--json"], { sender: parent.address, expectFail: true });
     assert.equal(blockedTree.status, 1);
     const blockedResults = JSON.parse(blockedTree.stdout) as Array<Record<string, unknown>>;

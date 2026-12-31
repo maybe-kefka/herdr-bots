@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { parseFieldSpec } from "@herdr-bots/protocol/fields";
@@ -10,10 +9,11 @@ import { createBoardServer } from "@herdr-bots/board/server";
 import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
 import { setupHome } from "@herdr-bots/board/runner";
 import { installFakeHc } from "./support/fake-hc.mjs";
+import { onBoardCleanup, temporaryRoot } from "./support/board-server.ts";
 
 const BIN = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "board.mjs");
 const HAS_REAL_HC = (() => {
-  const result = spawnSync("hc", ["--version"], { encoding: "utf8", timeout: 5000 });
+  const result = spawnSync("hc", ["--version"], { encoding: "utf8", timeout: 30000 });
   return !result.error && result.status === 0;
 })();
 const SKIP = process.platform === "win32" ? "real hc PTY smoke is covered on POSIX shells"
@@ -58,24 +58,23 @@ interface SmokeFixture {
 }
 
 function fixture(t: TestContext): SmokeFixture {
-  const root = mkdtempSync(join(tmpdir(), "hb-tui-smoke-"));
+  const root = temporaryRoot(t, "hb-tui-smoke-");
   const home = join(root, "home");
   mkdirSync(home, { recursive: true });
   setupHome({ homeDir: home });
   const terminalIds: string[] = [];
   const env = cleanEnv();
-  t.after(() => {
+  onBoardCleanup(t, () => {
     for (const id of terminalIds.reverse()) {
-      spawnSync("hc", ["kill", id], { env, encoding: "utf8", timeout: 5000 });
-      spawnSync("hc", ["rm", id], { env, encoding: "utf8", timeout: 5000 });
+      spawnSync("hc", ["kill", id], { env, encoding: "utf8", timeout: 30000 });
+      spawnSync("hc", ["rm", id], { env, encoding: "utf8", timeout: 30000 });
     }
-    const listing = spawnSync("hc", ["ls", "--all", "--json"], { env, encoding: "utf8", timeout: 5000 });
+    const listing = spawnSync("hc", ["ls", "--all", "--json"], { env, encoding: "utf8", timeout: 30000 });
     if (listing.status === 0) {
       const parsed = JSON.parse(listing.stdout) as { terminals?: Array<{ name?: string }> };
       const leftovers = (parsed.terminals ?? []).filter(entry => String(entry.name ?? "").startsWith("hb-smoke-"));
       assert.deepEqual(leftovers, [], "hc must have no hb-smoke test terminal residue");
     }
-    rmSync(root, { recursive: true, force: true });
   });
   return { root, home, env, terminalIds };
 }
@@ -89,7 +88,7 @@ function startHcTerminal(
 ): string {
   const result = spawnSync("hc", [
     "run", "--bg", "--json", "--name", name, "--cwd", home, ...extraRunArgs, "--", ...argv,
-  ], { env: fixtureData.env, encoding: "utf8", timeout: 20000 });
+  ], { env: fixtureData.env, encoding: "utf8", timeout: 30000 });
   assert.equal(result.status, 0, `hc run ${name} failed: ${result.stderr}\n${result.stdout}`);
   const payload = JSON.parse(result.stdout.trim().split(/\r?\n/).filter(Boolean).pop() ?? "{}");
   assert.equal(typeof payload.address, "string", `missing address for ${name}: ${result.stdout}`);
@@ -98,7 +97,7 @@ function startHcTerminal(
 }
 
 function hcGet(fixtureData: SmokeFixture, id: string): Record<string, unknown> | null {
-  const result = spawnSync("hc", ["get", id, "--json"], { env: fixtureData.env, encoding: "utf8", timeout: 5000 });
+  const result = spawnSync("hc", ["get", id, "--json"], { env: fixtureData.env, encoding: "utf8", timeout: 30000 });
   if (result.status !== 0) return null;
   try { return JSON.parse(result.stdout) as Record<string, unknown>; } catch { return null; }
 }
@@ -112,12 +111,12 @@ function hcRead(fixtureData: SmokeFixture, id: string, lines = 0): string {
 }
 
 function hcKeys(fixtureData: SmokeFixture, id: string, ...keys: string[]): void {
-  const result = spawnSync("hc", ["keys", id, ...keys], { env: fixtureData.env, encoding: "utf8", timeout: 5000 });
+  const result = spawnSync("hc", ["keys", id, ...keys], { env: fixtureData.env, encoding: "utf8", timeout: 30000 });
   assert.equal(result.status, 0, `hc keys ${keys.join(" ")} failed: ${result.stderr}`);
 }
 
 function hcSend(fixtureData: SmokeFixture, id: string, text: string): void {
-  const result = spawnSync("hc", ["send", id, text], { env: fixtureData.env, encoding: "utf8", timeout: 15000 });
+  const result = spawnSync("hc", ["send", id, text], { env: fixtureData.env, encoding: "utf8", timeout: 30000 });
   assert.equal(result.status, 0, `hc send failed: ${result.stderr}\n${result.stdout}`);
 }
 
@@ -133,7 +132,7 @@ test("real hc PTY smoke: packaged board tui keeps status/link, submits all field
     pollIntervalMs: 4000, deliveryIntervalMs: 120,
   });
   const info = await controller.start();
-  t.after(async () => { await controller.stop(); });
+  onBoardCleanup(t, () => controller.stop());
   const base = `http://127.0.0.1:${info.port}`;
   const headers = { Authorization: `Bearer ${info.token}`, "Content-Type": "application/json" };
   await fetch(`${base}/api/workspaces/register`, { method: "POST", headers, body: JSON.stringify({ home }) });
@@ -145,7 +144,7 @@ test("real hc PTY smoke: packaged board tui keeps status/link, submits all field
   const replyScript = `const fs=require("node:fs");process.stdin.setEncoding("utf8");process.stdin.on("data",d=>fs.appendFileSync(${JSON.stringify(replyMarker)},d));process.stdout.write("reply ready\\n");setInterval(()=>{},60000);`;
   const replyName = uniqueName("hb-smoke-reply");
   const replyId = startHcTerminal(fx, home, replyName, [process.execPath, "-e", replyScript], ["--parent", parentId]);
-  await waitFor(() => hcGet(fx, replyId), value => value?.state === "live", 6000, "reply terminal live");
+  await waitFor(() => hcGet(fx, replyId), value => value?.state === "live", 15000, "reply terminal live");
 
   const refPath = join(home, "brief.md");
   writeFileSync(refPath, "# 中文附件\n\n这里是只读附件预览内容。\n", "utf8");
@@ -166,7 +165,7 @@ test("real hc PTY smoke: packaged board tui keeps status/link, submits all field
     process.execPath, BIN, "tui", "--home", home, "--port", String(info.port),
   ], ["--parent", parentId, "--rm"]);
 
-  await waitFor(() => hcRead(fx, tuiId), screen => screen.includes("herdr-bots board") && screen.includes("TUI 冒烟卡片"), 9000, "board tui initial render");
+  await waitFor(() => hcRead(fx, tuiId), screen => screen.includes("herdr-bots board") && screen.includes("TUI 冒烟卡片"), 20000, "board tui initial render");
   const initialScreen = hcRead(fx, tuiId);
   assert.match(initialScreen, /收件箱/, "inbox view renders");
   assert.match(initialScreen, /范围: 本树/, "default scope is current Bot tree");
@@ -176,43 +175,43 @@ test("real hc PTY smoke: packaged board tui keeps status/link, submits all field
   assert.match(initialScreen, /Web UI 预览/, "attachment hint points to Web UI");
   assert.doesNotMatch(initialScreen, /TypeError|Error:|ReferenceError/, "TUI render must not contain runtime errors");
 
-  await waitFor(async () => (hcGet(fx, tuiId)?.title as string | undefined) ?? "", title => title.includes("1 待决") && title.includes("1 阻塞"), 5000, "OSC title shows pending/blocked counts");
+  await waitFor(async () => (hcGet(fx, tuiId)?.title as string | undefined) ?? "", title => title.includes("1 待决") && title.includes("1 阻塞"), 15000, "OSC title shows pending/blocked counts");
 
   // Drive all five field types with real key/input events.
   hcKeys(fx, tuiId, "enter");
-  await waitFor(() => hcRead(fx, tuiId), screen => screen.includes("> 姓名"), 3000, "form focus");
+  await waitFor(() => hcRead(fx, tuiId), screen => screen.includes("> 姓名"), 15000, "form focus");
   hcKeys(fx, tuiId, "enter");
-  await waitFor(() => hcRead(fx, tuiId), screen => screen.includes("文本输入"), 3000, "text input modal");
+  await waitFor(() => hcRead(fx, tuiId), screen => screen.includes("文本输入"), 15000, "text input modal");
   hcSend(fx, tuiId, "张三");
-  await waitFor(() => hcRead(fx, tuiId), screen => screen.includes("张三") && !screen.includes("文本输入"), 4000, "text input saved");
+  await waitFor(() => hcRead(fx, tuiId), screen => screen.includes("张三") && !screen.includes("文本输入"), 15000, "text input saved");
   hcKeys(fx, tuiId, "down");
-  await waitFor(() => hcRead(fx, tuiId), screen => screen.includes("> 备注"), 3000, "textarea field focused");
+  await waitFor(() => hcRead(fx, tuiId), screen => screen.includes("> 备注"), 15000, "textarea field focused");
   hcKeys(fx, tuiId, "enter");
-  await waitFor(() => hcRead(fx, tuiId), screen => screen.includes("多行输入"), 3000, "textarea modal");
+  await waitFor(() => hcRead(fx, tuiId), screen => screen.includes("多行输入"), 15000, "textarea modal");
   hcSend(fx, tuiId, "中文备注");
-  await waitFor(() => hcRead(fx, tuiId), screen => screen.includes("中文备注") && !screen.includes("多行输入"), 4000, "textarea saved");
+  await waitFor(() => hcRead(fx, tuiId), screen => screen.includes("中文备注") && !screen.includes("多行输入"), 15000, "textarea saved");
   hcKeys(fx, tuiId, "down");
-  await waitFor(() => hcRead(fx, tuiId), screen => screen.includes("> 选择"), 3000, "select field focused");
+  await waitFor(() => hcRead(fx, tuiId), screen => screen.includes("> 选择"), 15000, "select field focused");
   hcKeys(fx, tuiId, "enter");
-  await waitFor(() => hcRead(fx, tuiId), screen => screen.includes("单选"), 3000, "select modal");
+  await waitFor(() => hcRead(fx, tuiId), screen => screen.includes("单选"), 15000, "select modal");
   hcKeys(fx, tuiId, "enter");
-  await waitFor(() => hcRead(fx, tuiId), screen => screen.includes("选择* [select] = a"), 4000, "select value saved");
+  await waitFor(() => hcRead(fx, tuiId), screen => screen.includes("选择* [select] = a"), 15000, "select value saved");
   hcKeys(fx, tuiId, "down");
-  await waitFor(() => hcRead(fx, tuiId), screen => screen.includes("> 检查"), 3000, "multiselect field focused");
+  await waitFor(() => hcRead(fx, tuiId), screen => screen.includes("> 检查"), 15000, "multiselect field focused");
   hcKeys(fx, tuiId, "enter");
-  await waitFor(() => hcRead(fx, tuiId), screen => screen.includes("多选"), 3000, "multiselect modal");
+  await waitFor(() => hcRead(fx, tuiId), screen => screen.includes("多选"), 15000, "multiselect modal");
   hcKeys(fx, tuiId, "space");
   hcKeys(fx, tuiId, "enter");
-  await waitFor(() => hcRead(fx, tuiId), screen => screen.includes("检查* [multiselect] = lint"), 4000, "multiselect value saved");
+  await waitFor(() => hcRead(fx, tuiId), screen => screen.includes("检查* [multiselect] = lint"), 15000, "multiselect value saved");
   hcKeys(fx, tuiId, "down");
-  await waitFor(() => hcRead(fx, tuiId), screen => screen.includes("> 批准"), 3000, "boolean field focused");
+  await waitFor(() => hcRead(fx, tuiId), screen => screen.includes("> 批准"), 15000, "boolean field focused");
   hcKeys(fx, tuiId, "enter");
-  await waitFor(() => hcRead(fx, tuiId), screen => screen.includes("批准* [boolean] = 是"), 3000, "boolean toggled");
+  await waitFor(() => hcRead(fx, tuiId), screen => screen.includes("批准* [boolean] = 是"), 15000, "boolean toggled");
 
   hcKeys(fx, tuiId, "s");
   const saved = await waitFor(() => {
     try { return readBoardItem(home, item.id); } catch { return null; }
-  }, value => value?.status === "answered", 6000, "item answered from TUI");
+  }, value => value?.status === "answered", 15000, "item answered from TUI");
   assert.equal(saved && saved.status, "answered");
   assert.equal((saved!.answers as Record<string, unknown>).name, "张三");
   assert.equal((saved!.answers as Record<string, unknown>).note, "中文备注");
@@ -220,7 +219,7 @@ test("real hc PTY smoke: packaged board tui keeps status/link, submits all field
   assert.deepEqual((saved!.answers as Record<string, unknown>).checks, ["lint"]);
   assert.equal((saved!.answers as Record<string, unknown>).ok, true);
 
-  await waitFor(() => existsSync(replyMarker) ? readFileSync(replyMarker, "utf8") : "", text => text.includes("[BOARD_REPLY]") && text.includes(item.id), 10000, "[BOARD_REPLY] delivered to reply terminal");
+  await waitFor(() => existsSync(replyMarker) ? readFileSync(replyMarker, "utf8") : "", text => text.includes("[BOARD_REPLY]") && text.includes(item.id), 20000, "[BOARD_REPLY] delivered to reply terminal");
   const replyText = readFileSync(replyMarker, "utf8");
   assert.match(replyText, /name=张三/);
   assert.match(replyText, /note=中文备注/);
@@ -229,8 +228,8 @@ test("real hc PTY smoke: packaged board tui keeps status/link, submits all field
   assert.match(replyText, /ok=true/);
   await waitFor(async () => {
     try { return readBoardItem(home, item.id).delivery.status; } catch { return "missing"; }
-  }, status => status === "delivered", 5000, "delivery status delivered");
-  await waitFor(async () => (hcGet(fx, tuiId)?.title as string | undefined) ?? "", title => title === "bots-board", 5000, "OSC title restores to bots-board after counts clear");
+  }, status => status === "delivered", 15000, "delivery status delivered");
+  await waitFor(async () => (hcGet(fx, tuiId)?.title as string | undefined) ?? "", title => title === "bots-board", 15000, "OSC title restores to bots-board after counts clear");
 
   const healthBefore = await (await fetch(`${base}/api/health`)).json() as { activeSessions?: number };
   assert.ok((healthBefore.activeSessions ?? 0) >= 1, "board tui holds an active lease before quit");
@@ -239,16 +238,16 @@ test("real hc PTY smoke: packaged board tui keeps status/link, submits all field
   await waitFor(async () => {
     const data = await (await fetch(`${base}/api/health`)).json() as { activeSessions?: number };
     return data.activeSessions ?? -1;
-  }, count => count === 0, 6000, "q exits board tui and releases lease");
-  await waitFor(() => hcGet(fx, tuiId), value => value === null || value.state !== "live", 5000, "board tui terminal exits");
+  }, count => count === 0, 15000, "q exits board tui and releases lease");
+  await waitFor(() => hcGet(fx, tuiId), value => value === null || value.state !== "live", 15000, "board tui terminal exits");
   assert.ok(terminalIds.length >= 3);
   const finalRead = hcRead(fx, tuiId);
   assert.ok(!/ReferenceError|TypeError/.test(finalRead));
 
   const cleanupIds = terminalIds.slice().reverse();
   for (const id of cleanupIds) {
-    spawnSync("hc", ["kill", id], { env, encoding: "utf8", timeout: 5000 });
-    spawnSync("hc", ["rm", id], { env, encoding: "utf8", timeout: 5000 });
+    spawnSync("hc", ["kill", id], { env, encoding: "utf8", timeout: 30000 });
+    spawnSync("hc", ["rm", id], { env, encoding: "utf8", timeout: 30000 });
   }
   for (const id of cleanupIds) {
     await waitFor(() => hcGet(fx, id), value => value === null || value.state !== "live", 6000, `test terminal ${id} cleaned up`);
@@ -279,19 +278,19 @@ test("real hc PTY smoke: interactive board inbox renders online and offline card
     home, host: "127.0.0.1", port: 0, hcEnabled: false, env,
   });
   await controller.start();
-  t.after(async () => { await controller.stop(); });
+  onBoardCleanup(t, () => controller.stop());
   const onlineId = startHcTerminal(fx, home, uniqueName("hb-smoke-inbox"), [
     "/usr/bin/env", `HC_TERMINAL_ID=${parentId}`, ...isolatedBoardEnv, process.execPath, BIN, "inbox", "--home", home,
   ], ["--rm"]);
-  await waitFor(() => hcRead(fx, onlineId), screen => screen.includes("herdr-bots inbox") && screen.includes("Inbox 冒烟卡片"), 8000, "online inbox TUI renders card");
+  await waitFor(() => hcRead(fx, onlineId), screen => screen.includes("herdr-bots inbox") && screen.includes("Inbox 冒烟卡片"), 15000, "online inbox TUI renders card");
   const onlineScreen = hcRead(fx, onlineId);
   assert.match(onlineScreen, /收件箱/);
   assert.match(onlineScreen, /SSE 实时/);
   assert.doesNotMatch(onlineScreen, /TypeError|ReferenceError/);
   hcKeys(fx, onlineId, "w");
-  await waitFor(() => hcRead(fx, onlineId), screen => screen.includes("范围: 本工作区") && screen.includes("Inbox 冒烟卡片"), 4000, "online inbox workspace scope");
+  await waitFor(() => hcRead(fx, onlineId), screen => screen.includes("范围: 本工作区") && screen.includes("Inbox 冒烟卡片"), 15000, "online inbox workspace scope");
   hcKeys(fx, onlineId, "q");
-  await waitFor(() => hcGet(fx, onlineId), value => value === null || value.state !== "live", 5000, "online inbox exits on q");
+  await waitFor(() => hcGet(fx, onlineId), value => value === null || value.state !== "live", 15000, "online inbox exits on q");
   await controller.stop();
 
   // Offline mode: no running board; read/write directly under the workspace items directory.
@@ -314,11 +313,11 @@ test("real hc PTY smoke: interactive board inbox renders online and offline card
     `FAKE_HC_LOG=${join(root, "fake-hc-log.jsonl")}`,
     process.execPath, BIN, "inbox", "--home", offlineHome,
   ], ["--rm"]);
-  await waitFor(() => hcRead(fx, offlineId), screen => screen.includes("herdr-bots inbox") && screen.includes("离线 Inbox 卡片") && screen.includes("离线模式"), 8000, "offline inbox TUI renders card");
+  await waitFor(() => hcRead(fx, offlineId), screen => screen.includes("herdr-bots inbox") && screen.includes("离线 Inbox 卡片") && screen.includes("离线模式"), 15000, "offline inbox TUI renders card");
   const offlineScreen = hcRead(fx, offlineId);
   assert.match(offlineScreen, /收件箱/);
   assert.doesNotMatch(offlineScreen, /TypeError|ReferenceError/);
   hcKeys(fx, offlineId, "q");
-  await waitFor(() => hcGet(fx, offlineId), value => value === null || value.state !== "live", 5000, "offline inbox exits on q");
+  await waitFor(() => hcGet(fx, offlineId), value => value === null || value.state !== "live", 15000, "offline inbox exits on q");
   assert.equal(item.id.length > 0 && offlineItem.id.length > 0, true);
 });

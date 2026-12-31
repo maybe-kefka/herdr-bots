@@ -12,7 +12,7 @@ import { hcBackgroundArgs, startBoardBackground, stopBoard } from "@herdr-bots/b
 import { buildLaunchPlan, executeLaunchPlan, initBot, setupHome } from "@herdr-bots/board/runner";
 import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
 import { installFakeHc } from "./support/fake-hc.mjs";
-import { foregroundLaunchArgs } from "./support/board-server.ts";
+import { foregroundLaunchArgs, onBoardCleanup, temporaryRoot } from "./support/board-server.ts";
 
 const BIN = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "board.mjs");
 
@@ -22,29 +22,32 @@ function safeKillPid(pid: number): void {
 }
 
 function fixture(t: TestContext) {
-  const root = mkdtempSync(join(tmpdir(), "hb-board-lifecycle-"));
+  const root = temporaryRoot(t, "hb-board-lifecycle-");
   const home = join(root, "home");
   setupHome({ homeDir: home });
   const fake = installFakeHc(root);
   const cleanups: Array<() => Promise<void> | void> = [];
   const onCleanup = (fn: () => Promise<void> | void) => { cleanups.push(fn); };
-  t.after(async () => {
-    for (const fn of cleanups.reverse()) {
-      try { await fn(); } catch { /* ignore cleanup error */ }
-    }
-    try {
+  onBoardCleanup(t, async () => {
+    const errors: unknown[] = [];
+    const step = async (fn: () => Promise<void> | void) => {
+      try { await fn(); } catch (error) { errors.push(error); }
+    };
+    for (const fn of cleanups.reverse()) await step(fn);
+    await step(() => {
       for (const terminal of fake.readState().terminals) {
         if (typeof terminal.pid === "number") safeKillPid(terminal.pid);
       }
-    } catch { /* state already removed */ }
-    try {
+    });
+    await step(() => {
       for (const entry of readdirSync(root)) {
         if (!entry.endsWith(".pid")) continue;
         const raw = readFileSync(join(root, entry), "utf8").trim();
         if (/^\d+$/.test(raw)) safeKillPid(Number(raw));
       }
-    } catch { /* already removed */ }
-    rmSync(root, { recursive: true, force: true });
+    });
+    if (errors.length === 1) throw errors[0];
+    if (errors.length) throw new AggregateError(errors, "board lifecycle teardown failed");
   });
   return { root, home, fake, onCleanup };
 }
@@ -60,7 +63,7 @@ function cleanEnv(base: NodeJS.ProcessEnv = process.env, path?: string): NodeJS.
   return env;
 }
 
-async function waitFor<T>(fn: () => Promise<T> | T, predicate: (value: T) => boolean, timeoutMs = 5000): Promise<T> {
+async function waitFor<T>(fn: () => Promise<T> | T, predicate: (value: T) => boolean, timeoutMs = 15000): Promise<T> {
   const deadline = Date.now() + timeoutMs;
   let last = await fn();
   while (!predicate(last) && Date.now() < deadline) {
@@ -90,14 +93,14 @@ async function health(info: { url: string }): Promise<{ activeSessions: number }
 }
 
 test("session lease API requires auth/CSRF and tracks re-acquisition until explicit stop", async t => {
-  const { home } = fixture(t);
+  const { home, onCleanup } = fixture(t);
   const env = cleanEnv(process.env);
   const controller = createBoardServer({
     home, host: "127.0.0.1", port: 0, hcEnabled: false, env,
     sessionSweepIntervalMs: 30,
   });
   const info = await controller.start();
-  t.after(async () => { await controller.stop(); });
+  onCleanup(async () => { await controller.stop(); });
   assert.equal((await health(info))?.activeSessions, 0);
 
   const unauthorized = await fetch(`${info.url}/api/sessions/acquire`, {
@@ -149,16 +152,16 @@ test("session lease API requires auth/CSRF and tracks re-acquisition until expli
 });
 
 test("passive reclamation removes PID-only and hcTerminal leases while the service stays live", async t => {
-  const { root, home, fake } = fixture(t);
+  const { root, home, fake, onCleanup } = fixture(t);
   const env = cleanEnv(process.env);
   const controller = createBoardServer({
     home, host: "127.0.0.1", port: 0, hcEnabled: false, env,
     sessionSweepIntervalMs: 30,
   });
   const info = await controller.start();
-  t.after(async () => { await controller.stop(); });
+  onCleanup(async () => { await controller.stop(); });
   const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
-  t.after(() => { if (isPidAlive(child.pid ?? 0)) try { process.kill(child.pid!, "SIGKILL"); } catch { /* exited */ } });
+  onCleanup(() => { if (isPidAlive(child.pid ?? 0)) try { process.kill(child.pid!, "SIGKILL"); } catch { /* exited */ } });
   await fetch(`${info.url}/api/sessions/acquire`, {
     method: "POST", headers: auth(info),
     body: JSON.stringify({ sessionId: "pid-lease", pid: child.pid, home }),
@@ -183,7 +186,7 @@ test("passive reclamation removes PID-only and hcTerminal leases while the servi
     sessionSweepIntervalMs: 30,
   });
   const hcInfo = await hcController.start();
-  t.after(async () => { await hcController.stop(); });
+  onCleanup(async () => { await hcController.stop(); });
   await fetch(`${hcInfo.url}/api/sessions/acquire`, {
     method: "POST", headers: auth(hcInfo),
     body: JSON.stringify({ sessionId: "hc-lease", hcTerminal: "t-agent", pid: process.pid, home: hcHome }),
@@ -235,7 +238,7 @@ test("passive reclamation falls back to PID liveness when hc is disabled or unav
 });
 
 test("foreground board stays persistent after sessions end and restores state on SIGTERM", async t => {
-  const { root } = fixture(t);
+  const { root, onCleanup } = fixture(t);
   const nodeOnly = dirname(process.execPath);
   const explicitHome = join(root, "explicit-process");
   setupHome({ homeDir: explicitHome });
@@ -245,7 +248,7 @@ test("foreground board stays persistent after sessions end and restores state on
   ], { cwd: explicitHome, env: explicitEnv, stdio: ["ignore", "pipe", "pipe"] });
   let explicitErr = "";
   explicitChild.stderr.on("data", chunk => { explicitErr += chunk; });
-  t.after(() => { if (explicitChild.exitCode === null) try { explicitChild.kill("SIGKILL"); } catch { /* exited */ } });
+  onCleanup(() => { if (explicitChild.exitCode === null) try { explicitChild.kill("SIGKILL"); } catch { /* exited */ } });
   const explicitInfo = await waitFor(() => readBoardServerInfo(explicitHome), value => Boolean(value), 4000);
   assert.ok(explicitInfo);
   const explicitBase = `http://127.0.0.1:${explicitInfo!.port}`;
@@ -318,7 +321,7 @@ test("runner binds foreground leases to wrapper PID and managed launches to agen
 
   const marker = join(root, "direct.pid");
   const release = join(root, "direct.release");
-  t.after(() => { cleanupWaitProcess(marker); });
+  onCleanup(() => { cleanupWaitProcess(marker); });
   const directEnv = { ...env, HC_TERMINAL_ID: "t-tab", WAIT_MARKER: marker, WAIT_RELEASE: release };
   const direct = spawn(process.execPath, foregroundLaunchArgs("echoer"), {
     cwd: home, env: directEnv, stdio: ["ignore", "pipe", "pipe"],
@@ -338,7 +341,7 @@ test("runner binds foreground leases to wrapper PID and managed launches to agen
   // Force-closing the wrapper must reclaim via its PID while the persistent plain terminal stays live.
   const killMarker = join(root, "kill.pid");
   const killRelease = join(root, "kill.release");
-  t.after(() => { cleanupWaitProcess(killMarker); if (existsSync(killRelease)) rmSync(killRelease, { force: true }); });
+  onCleanup(() => { cleanupWaitProcess(killMarker); if (existsSync(killRelease)) rmSync(killRelease, { force: true }); });
   const killRun = spawn(process.execPath, foregroundLaunchArgs("echoer"), {
     cwd: home, env: { ...env, HC_TERMINAL_ID: "t-tab", WAIT_MARKER: killMarker, WAIT_RELEASE: killRelease },
     stdio: ["ignore", "pipe", "pipe"],
@@ -355,7 +358,7 @@ test("runner binds foreground leases to wrapper PID and managed launches to agen
   // Explicit --bg acquires a lease bound to the spawned agent hcTerminal.
   const bgMarker = join(root, "bg.pid");
   const bgRelease = join(root, "bg.release");
-  t.after(() => { cleanupWaitProcess(bgMarker); if (existsSync(bgRelease)) rmSync(bgRelease, { force: true }); });
+  onCleanup(() => { cleanupWaitProcess(bgMarker); if (existsSync(bgRelease)) rmSync(bgRelease, { force: true }); });
   const bgRun = spawnSync(process.execPath, [
     BIN, "launch", "echoer", "--home", home, "--cwd", home, "--bg", "--name", "bg-bot",
   ], {
@@ -378,7 +381,7 @@ test("runner binds foreground leases to wrapper PID and managed launches to agen
   // Foreground TTY attach also binds to the spawned agent hcTerminal after hc run --bg --json returns.
   const attachMarker = join(root, "attach.pid");
   const attachRelease = join(root, "attach.release");
-  t.after(() => { cleanupWaitProcess(attachMarker); if (existsSync(attachRelease)) rmSync(attachRelease, { force: true }); });
+  onCleanup(() => { cleanupWaitProcess(attachMarker); if (existsSync(attachRelease)) rmSync(attachRelease, { force: true }); });
   const plan = await buildLaunchPlan("echoer", {
     homeOpts: home, cwd: home, bg: false, env: { ...env, WAIT_MARKER: attachMarker, WAIT_RELEASE: attachRelease },
   });
@@ -428,7 +431,7 @@ test("board launch reuses the same service after the last lease exits", async t 
   writeWaitAdapter(home);
   const marker = join(root, "leased.pid");
   const release = join(root, "leased.release");
-  t.after(() => { cleanupWaitProcess(marker); if (existsSync(release)) rmSync(release, { force: true }); });
+  onCleanup(() => { cleanupWaitProcess(marker); if (existsSync(release)) rmSync(release, { force: true }); });
   const env = {
     ...fake.env(cleanEnv(process.env)),
     WAIT_MARKER: marker,

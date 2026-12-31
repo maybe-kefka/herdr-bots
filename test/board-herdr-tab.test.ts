@@ -1,30 +1,28 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import {
-  buildLaunchPlan, executeLaunchPlan, initBot, setupHome,
-} from "@herdr-bots/board/runner";
+  buildLaunchPlan, executeLaunchPlan, initBot, setupHome } from "@herdr-bots/board/runner";
 import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
 import { readBoardServerInfo } from "@herdr-bots/board/client/discovery";
 import { startBoardBackground, stopBoard } from "@herdr-bots/board/lifecycle";
 import { installFakeHc } from "./support/fake-hc.mjs";
+import { onBoardCleanup, temporaryRoot } from "./support/board-server.ts";
 
 const BIN = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "board.mjs");
 
 function fixture(t: TestContext) {
-  const root = mkdtempSync(join(tmpdir(), "hb-herdr-tab-"));
+  const root = temporaryRoot(t, "hb-herdr-tab-");
   const home = join(root, "home");
   setupHome({ homeDir: home });
   const fake = installFakeHc(root);
-  t.after(() => {
+  onBoardCleanup(t, () => {
     const server = readBoardServerInfo(home);
     if (server) {
       try { process.kill(server.pid, "SIGKILL"); } catch { /* already gone */ }
     }
-    rmSync(root, { recursive: true, force: true });
   });
   return { root, home, fake };
 }
@@ -313,7 +311,7 @@ test("foreground board reports hcTerminal and SIGHUP cleans up and restores labe
   let stderr = "";
   child.stdout.on("data", chunk => { stdout += chunk; });
   child.stderr.on("data", chunk => { stderr += chunk; });
-  t.after(() => {
+  onBoardCleanup(t, () => {
     if (child.exitCode === null && child.signalCode === null) {
       try { child.kill("SIGKILL"); } catch { /* already gone */ }
     }

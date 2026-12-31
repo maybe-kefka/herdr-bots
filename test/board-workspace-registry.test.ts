@@ -1,8 +1,7 @@
-import { callJson, records } from "./support/board-server.ts";
+import { callJson, onBoardCleanup, records, temporaryRoot } from "./support/board-server.ts";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { loadConfig, resolveBoardConfig, resolveBoardSettings } from "@herdr-bots/board/config";
@@ -20,8 +19,7 @@ function workspacePaths(value: unknown): string[] {
 }
 
 function fixture(t: TestContext) {
-  const root = mkdtempSync(join(tmpdir(), "hb-workspace-registry-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const root = temporaryRoot(t, "hb-workspace-registry-");
   const home = join(root, "home");
   setupHome({ homeDir: home });
   const second = join(root, "second");
@@ -49,7 +47,7 @@ function cleanEnv(base: NodeJS.ProcessEnv = process.env, path?: string): NodeJS.
 async function startServer(t: TestContext, options: Parameters<typeof createBoardServer>[0]) {
   const controller = createBoardServer({ host: "127.0.0.1", port: 0, hcEnabled: false, ...options });
   const info = await controller.start();
-  t.after(async () => { await controller.stop(); });
+  onBoardCleanup(t, () => controller.stop());
   return { controller, info };
 }
 
@@ -283,7 +281,7 @@ test("personal workspace is only selected explicitly and never used as a silent 
   mkdirSync(join(personal, ".herdr-bots"), { recursive: true });
   const previousHome = process.env.HOME;
   process.env.HOME = personal;
-  t.after(() => {
+  onBoardCleanup(t, () => {
     if (previousHome === undefined) delete process.env.HOME;
     else process.env.HOME = previousHome;
   });

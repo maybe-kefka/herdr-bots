@@ -1,6 +1,4 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { createBoardServer } from "@herdr-bots/board/server";
@@ -9,10 +7,10 @@ import { createBatchCleanAdapter } from "@herdr-bots/board/server/terminal-batch
 import { runBatchClean } from "@herdr-bots/board/server/terminal-batch";
 import { setupHome } from "@herdr-bots/board/runner";
 import { installFakeHc } from "./support/fake-hc.mjs";
+import { onBoardCleanup, temporaryRoot } from "./support/board-server.ts";
 
 function fixture(t: TestContext) {
-  const root = mkdtempSync(join(tmpdir(), "hb-batch-clean-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const root = temporaryRoot(t, "hb-batch-clean-");
   const home = join(root, "home");
   setupHome({ homeDir: home });
   const fake = installFakeHc(root);
@@ -43,7 +41,7 @@ async function startBoard(t: TestContext, options: {
     ...options,
   });
   const info = await controller.start();
-  t.after(async () => { await controller.stop(); });
+  onBoardCleanup(t, () => controller.stop());
   return { controller, info };
 }
 

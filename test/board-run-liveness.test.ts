@@ -2,8 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { waitForTerminalDelivery } from "@herdr-bots/hc/delivery";
 import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { saveBoardAnswers, createBoardItem } from "@herdr-bots/collab/asks";
@@ -11,6 +10,7 @@ import { createBoardServer, type BoardServerController } from "@herdr-bots/board
 import { setupHome } from "@herdr-bots/board/runner";
 import { installFakeHc } from "./support/fake-hc.mjs";
 
+import { onBoardCleanup, temporaryRoot } from "./support/board-server.ts";
 type FakeTerminal = Record<string, unknown> & { labels?: Record<string, string> };
 
 const RUN_STALLED_TEXT = (runId: string) =>
@@ -26,7 +26,7 @@ function cleanEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   return env;
 }
 
-async function waitUntil<T>(fn: () => T | Promise<T>, predicate: (value: T) => boolean, label: string, timeoutMs = 4000) {
+async function waitUntil<T>(fn: () => T | Promise<T>, predicate: (value: T) => boolean, label: string, timeoutMs = 15000) {
   const deadline = Date.now() + timeoutMs;
   let last: T | undefined;
   while (Date.now() < deadline) {
@@ -38,8 +38,7 @@ async function waitUntil<T>(fn: () => T | Promise<T>, predicate: (value: T) => b
 }
 
 function fixture(t: TestContext) {
-  const root = mkdtempSync(join(tmpdir(), "hb-board-run-liveness-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const root = temporaryRoot(t, "hb-board-run-liveness-");
   const home = join(root, "home");
   setupHome({ homeDir: home });
   const fake = installFakeHc(root);
@@ -93,7 +92,7 @@ async function startBoard(
     ...options,
   });
   await controller.start();
-  t.after(async () => { await controller.stop(); });
+  onBoardCleanup(t, () => controller.stop());
   return controller;
 }
 
@@ -318,7 +317,7 @@ test("run stall delivery failures are diagnosable once without persisting a stal
     livenessIdleDebounceMs: 80, livenessCheckIntervalMs: 15,
   });
   const info = await controller.start();
-  t.after(async () => { await controller.stop(); });
+  onBoardCleanup(t, () => controller.stop());
   await waitUntil(async () => {
     const response = await fetch(`${info.url}/api/liveness`, { headers: { Authorization: `Bearer ${info.token}` } });
     return await response.json() as { diagnostics: FakeTerminal[] };

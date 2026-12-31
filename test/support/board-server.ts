@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, globSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
@@ -23,20 +23,40 @@ export function foregroundLaunchArgs(bot: string) {
 }
 
 type Cleanup = () => void | Promise<void>;
-const teardowns = new WeakMap<TestContext, { resources: Cleanup[]; directories: Cleanup[] }>();
+type DirectoryCleanup = { directory: string; release: Cleanup };
+const teardowns = new WeakMap<TestContext, { resources: Cleanup[]; directories: DirectoryCleanup[] }>();
 
 function teardown(t: TestContext) {
   const existing = teardowns.get(t);
   if (existing) return existing;
   const resources: Cleanup[] = [];
-  const directories: Cleanup[] = [];
+  const directories: DirectoryCleanup[] = [];
   const cleanup = { resources, directories };
   teardowns.set(t, cleanup);
   // A failing after hook skips later hooks. Drain all resources across fixtures before any root.
   t.after(async () => {
     const errors: unknown[] = [];
-    for (const release of [...resources.reverse(), ...directories.reverse()]) {
+    for (const release of resources.reverse()) {
       try { await release(); } catch (error) { errors.push(error); }
+    }
+    // Fire-and-forget request handlers may resume after stop resolves; let them
+    // settle, then remove roots again if a late retry recreated one.
+    await new Promise(resolvePromise => setTimeout(resolvePromise, 0));
+    const reversed = directories.reverse();
+    const failed = new Set<string>();
+    for (let pass = 0; pass < 3; pass += 1) {
+      const present = reversed.filter(entry => !failed.has(entry.directory) && existsSync(entry.directory));
+      if (!present.length && pass > 0) break;
+      for (const entry of present) {
+        try {
+          await entry.release();
+        } catch (error) {
+          failed.add(entry.directory);
+          errors.push(error);
+        }
+      }
+      if (pass === 2) break;
+      await new Promise(resolvePromise => setTimeout(resolvePromise, 40));
     }
     if (errors.length === 1) throw errors[0];
     if (errors.length) throw new AggregateError(errors, "Board fixture teardown failed");
@@ -44,13 +64,66 @@ function teardown(t: TestContext) {
   return cleanup;
 }
 
+// Generous upper bounds for event-driven waits: parallel workers and live hc
+// daemons can stall for several seconds under load, and these only guard hangs.
+const FIXTURE_WAIT_MS = 15_000;
+
 export function onBoardCleanup(t: TestContext, release: Cleanup) {
   teardown(t).resources.push(release);
 }
 
+// Dedicated delivery holders are detached by design; stop the ones launched for
+// this fixture before its SQLite directory disappears and they recreate it.
+function stopDeliveryHolders(directory: string) {
+  if (!existsSync(directory)) return;
+  let states: string[] = [];
+  try {
+    states = globSync("**/.herdr-bots/runtime/deliveries/*/state.json", { cwd: directory }).map(String);
+  } catch {
+    return;
+  }
+  for (const relativeState of states) {
+    const stateFile = join(directory, relativeState);
+    let pid = 0;
+    try {
+      const state: unknown = JSON.parse(readFileSync(stateFile, "utf8"));
+      if (isRecord(state) && typeof state.pid === "number") pid = state.pid;
+    } catch { /* concurrent cleanup */ }
+    if (!Number.isInteger(pid) || pid <= 1 || pid === process.pid || !processAlive(pid)) continue;
+    const procFile = `/proc/${pid}/cmdline`;
+    if (existsSync(procFile)) {
+      let cmdline = "";
+      try { cmdline = readFileSync(procFile, "utf8"); } catch { continue; }
+      if (!cmdline.includes("--internal-terminal-deliver") || !cmdline.includes(directory)) continue;
+    }
+    try { process.kill(pid, "SIGKILL"); } catch { /* already exited */ }
+    const deadline = Date.now() + 5_000;
+    while (processAlive(pid) && Date.now() < deadline) {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+    }
+  }
+}
+
+/** Registers directory deletion after every resource registered via onBoardCleanup. */
+function onBoardDirectory(t: TestContext, directory: string) {
+  teardown(t).directories.push({
+    directory,
+    release: () => {
+      stopDeliveryHolders(directory);
+      rmSync(directory, { recursive: true, force: true });
+    },
+  });
+}
+
+/** Creates a temporary root whose removal always runs after registered resources. */
+export function temporaryRoot(t: TestContext, prefix: string) {
+  const root = mkdtempSync(join(tmpdir(), prefix));
+  onBoardDirectory(t, root);
+  return root;
+}
+
 export function fixture(t: TestContext) {
-  const root = mkdtempSync(join(tmpdir(), "hb-board-server-"));
-  teardown(t).directories.push(() => rmSync(root, { recursive: true, force: true }));
+  const root = temporaryRoot(t, "hb-board-server-");
   const home = join(root, "home");
   setupHome({ homeDir: home });
   return { root, home };
@@ -109,7 +182,7 @@ export async function callJson(
   };
 }
 
-export async function waitFor<T>(fn: () => Promise<T>, predicate: (value: T) => boolean, timeoutMs = 4000): Promise<T> {
+export async function waitFor<T>(fn: () => Promise<T>, predicate: (value: T) => boolean, timeoutMs = FIXTURE_WAIT_MS): Promise<T> {
   const deadline = Date.now() + timeoutMs;
   let last = await fn();
   while (!predicate(last) && Date.now() < deadline) {
@@ -218,7 +291,7 @@ export async function openSse(info: { url: string; token: string }, path: string
     events,
     get pings() { return pings; },
     get ended() { return ended; },
-    async nextEvent(name: string, predicate: (frame: SseFrame) => boolean = () => true, timeoutMs = 4000) {
+    async nextEvent(name: string, predicate: (frame: SseFrame) => boolean = () => true, timeoutMs = FIXTURE_WAIT_MS) {
       const deadline = Date.now() + timeoutMs;
       while (Date.now() < deadline) {
         while (cursor < events.length) {
@@ -229,7 +302,7 @@ export async function openSse(info: { url: string; token: string }, path: string
       }
       throw new Error(`timed out waiting for SSE ${name}; events=${JSON.stringify(events)} pings=${pings} ended=${ended}`);
     },
-    async waitForPing(timeoutMs = 2000) {
+    async waitForPing(timeoutMs = 5_000) {
       const deadline = Date.now() + timeoutMs;
       while (Date.now() < deadline) {
         if (pings > 0) return;
@@ -237,7 +310,7 @@ export async function openSse(info: { url: string; token: string }, path: string
       }
       throw new Error(`timed out waiting for SSE heartbeat; pings=${pings}`);
     },
-    async waitEnded(timeoutMs = 3000) {
+    async waitEnded(timeoutMs = FIXTURE_WAIT_MS) {
       const deadline = Date.now() + timeoutMs;
       while (Date.now() < deadline) {
         if (ended) return;
@@ -261,7 +334,7 @@ async function stopObserver(pid: number) {
   await waitForProcessExit(pid);
 }
 
-export async function waitForPid(t: TestContext, pidFile: string, timeoutMs = 3000): Promise<number> {
+export async function waitForPid(t: TestContext, pidFile: string, timeoutMs = FIXTURE_WAIT_MS): Promise<number> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (existsSync(pidFile)) {
@@ -295,7 +368,7 @@ export function processAlive(pid: number): boolean {
   }
 }
 
-export async function waitForProcessExit(pid: number, timeoutMs = 3000): Promise<void> {
+export async function waitForProcessExit(pid: number, timeoutMs = FIXTURE_WAIT_MS): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (!processAlive(pid)) return;

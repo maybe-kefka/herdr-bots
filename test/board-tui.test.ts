@@ -20,6 +20,7 @@ import { BaseModal, BoardTuiApp, osc52CopySequence, osc8Link, oscTitleSequence, 
 import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
 import { setupHome } from "@herdr-bots/board/runner";
 import { installFakeHc } from "./support/fake-hc.mjs";
+import { onBoardCleanup, temporaryRoot } from "./support/board-server.ts";
 
 const BIN = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "board.mjs");
 
@@ -33,12 +34,11 @@ function cleanupEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
 }
 
 function fixture(t: TestContext) {
-  const root = mkdtempSync(join(tmpdir(), "hb-tui-"));
+  const root = temporaryRoot(t, "hb-tui-");
   const home = join(root, "home");
   mkdirSync(home, { recursive: true });
   setupHome({ homeDir: home });
   const fake = installFakeHc(root);
-  t.after(() => rmSync(root, { recursive: true, force: true }));
   return { root, home, fake };
 }
 
@@ -248,7 +248,7 @@ async function startTestServer(t: TestContext, options: { home?: string; env?: N
     deliveryIntervalMs: 5000,
   });
   const info = await controller.start();
-  t.after(async () => { await controller.stop(); });
+  onBoardCleanup(t, () => controller.stop());
   return { home, fake, env, controller, info };
 }
 
@@ -292,12 +292,11 @@ test("POST /api/terminals/send enforces auth, CSRF, id/text validation and manag
 });
 
 test("POST /api/terminals/send uses hc connect terminal.send in unified mode", async t => {
-  const root = mkdtempSync(join(tmpdir(), "hb-tui-unified-"));
+  const root = temporaryRoot(t, "hb-tui-unified-");
   const home = join(root, "home");
   mkdirSync(home, { recursive: true });
   setupHome({ homeDir: home });
   const fake = installFakeHc(root);
-  t.after(() => rmSync(root, { recursive: true, force: true }));
   const env = fake.env({ ...cleanupEnv(), FAKE_HC_CONNECT_EVENTS: "1" });
   fake.update(state => {
     state.terminals.push({ address: "t-live", name: "live-one", cwd: home, state: "live", status: "idle", labels: {} });
@@ -307,9 +306,9 @@ test("POST /api/terminals/send uses hc connect terminal.send in unified mode", a
     pollIntervalMs: 10000, deliveryIntervalMs: 5000, sessionSweepIntervalMs: 5000,
   });
   const info = await controller.start();
-  t.after(async () => { await controller.stop(); });
+  onBoardCleanup(t, () => controller.stop());
   const base = `http://127.0.0.1:${info.port}`;
-  const deadline = Date.now() + 5000;
+  const deadline = Date.now() + 15000;
   let sent = false;
   while (Date.now() < deadline && !sent) {
     const response = await fetch(`${base}/api/terminals/send`, {
@@ -356,7 +355,7 @@ test("online and offline TUI sources read, submit and deliver items without leak
     home, host: "127.0.0.1", port: 0, hcEnabled: true, env, pollIntervalMs: 10000, deliveryIntervalMs: 5000,
   });
   const info = await controller.start();
-  t.after(async () => { await controller.stop(); });
+  onBoardCleanup(t, () => controller.stop());
   await fetch(`http://127.0.0.1:${info.port}/api/workspaces/register`, {
     method: "POST", headers: auth(info), body: JSON.stringify({ home }),
   });
@@ -381,7 +380,7 @@ test("online TUI source keeps internal API/SSE on local host:port while publicUr
   const env = fake.env(cleanupEnv());
   const controller = createBoardServer({ home, host: "127.0.0.1", port: 0, hcEnabled: false, env });
   const info = await controller.start();
-  t.after(async () => { await controller.stop(); });
+  onBoardCleanup(t, () => controller.stop());
   const fakePublic = "http://127.0.0.1:9/public-proxy";
   const source = createOnlineBoardTuiSource({ ...info, publicUrl: fakePublic }, { home });
   assert.equal(source.boardBaseUrl, fakePublic);
@@ -408,7 +407,7 @@ test("submitting an already answered card through the API is rejected with 409",
   const env = fake.env(cleanupEnv());
   const controller = createBoardServer({ home, host: "127.0.0.1", port: 0, hcEnabled: false, env });
   const info = await controller.start();
-  t.after(async () => { await controller.stop(); });
+  onBoardCleanup(t, () => controller.stop());
   const item = createBoardItem({
     home, title: "已作答卡片", fields: [parseFieldSpec("note:text:备注:required")], env,
   });
@@ -679,7 +678,7 @@ test("board tui prints the Web link when plain mode is requested or a terminal i
     home, host: "127.0.0.1", port: 0, hcEnabled: false, env,
   });
   const info = await controller.start();
-  t.after(async () => { await controller.stop(); });
+  onBoardCleanup(t, () => controller.stop());
   const base = `http://127.0.0.1:${info.port}`;
   const health = async () => {
     const response = await fetch(`${base}/api/health`);
@@ -713,7 +712,7 @@ test("board tui prints the Web link when plain mode is requested or a terminal i
 });
 
 async function waitForHealthCount(health: () => Promise<{ activeSessions?: number }>, expected: number, label: string): Promise<void> {
-  const deadline = Date.now() + 5000;
+  const deadline = Date.now() + 15000;
   let last = -1;
   while (Date.now() < deadline) {
     last = (await health()).activeSessions ?? -1;

@@ -1,9 +1,9 @@
 import { withBoardDatabase } from "./support/board-database.ts";
+import { onBoardCleanup, temporaryRoot } from "./support/board-server.ts";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, closeSync, existsSync, ftruncateSync, mkdirSync, mkdtempSync, openSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, ftruncateSync, mkdirSync, openSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
-import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { boardPaths } from "@herdr-bots/collab/paths";
@@ -17,8 +17,7 @@ import { artifactHash, parseHashParam } from "@herdr-bots/board-ui/shared/lib/ha
 const BIN = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "board.mjs");
 
 function fixture(t: TestContext) {
-  const root = mkdtempSync(join(tmpdir(), "hb-board-artifacts-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const root = temporaryRoot(t, "hb-board-artifacts-");
   const home = join(root, "home");
   setupHome({ homeDir: home });
   return { root, home };
@@ -318,7 +317,7 @@ test("board server serves artifacts behind auth/CSRF, aggregates workspaces and 
     home, host: "127.0.0.1", port: 0, hcEnabled: false, env: cleanEnv(process.env), pollIntervalMs: 120, deliveryIntervalMs: 80,
   });
   const info = await controller.start();
-  t.after(async () => { await controller.stop(); });
+  onBoardCleanup(t, () => controller.stop());
   const base = `http://127.0.0.1:${info.port}`;
   const auth = { Authorization: `Bearer ${info.token}` };
 
@@ -483,10 +482,8 @@ test("SSE streams artifact snapshots with reset/update reasons and CLI add trigg
     home, host: "127.0.0.1", port: 0, hcEnabled: false, env: cleanEnv(process.env), pollIntervalMs: 100, deliveryIntervalMs: 80,
   });
   const info = await controller.start();
-  t.after(async () => { await controller.stop(); });
   const base = `http://127.0.0.1:${info.port}`;
   const abort = new AbortController();
-  t.after(() => abort.abort());
   const response = await fetch(`${base}/api/events`, { headers: { Authorization: `Bearer ${info.token}` }, signal: abort.signal });
   assert.equal(response.status, 200);
   const reader = response.body!.getReader();
@@ -518,7 +515,11 @@ test("SSE streams artifact snapshots with reset/update reasons and CLI add trigg
       }
     } catch { /* aborted */ }
   })();
-  t.after(async () => { await pump; });
+  onBoardCleanup(t, async () => {
+    await controller.stop();
+    abort.abort();
+    await pump;
+  });
   const waitForFrame = async (predicate: (frame: { event: string; data: string; json: Record<string, unknown> }) => boolean, label: string) => {
     const deadline = Date.now() + 5000;
     while (Date.now() < deadline) {

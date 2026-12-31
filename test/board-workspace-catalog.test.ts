@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { createBoardServer, type BoardServerController, type CreateBoardServerOptions } from "@herdr-bots/board/server";
@@ -8,6 +7,7 @@ import { initBot, setupHome } from "@herdr-bots/board/runner";
 
 import { collectWorkspaceCatalog } from "@herdr-bots/board/runner/catalog";
 
+import { onBoardCleanup, temporaryRoot } from "./support/board-server.ts";
 interface CatalogBotRow {
   name: string;
   description: string;
@@ -33,8 +33,7 @@ interface CatalogPayload {
 }
 
 function fixture(t: TestContext) {
-  const root = mkdtempSync(join(tmpdir(), "hb-catalog-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const root = temporaryRoot(t, "hb-catalog-");
   const home = join(root, "home");
   setupHome({ homeDir: home });
   return { root, home };
@@ -61,7 +60,7 @@ async function startServer(t: TestContext, options: CreateBoardServerOptions) {
     host: "127.0.0.1", port: 0, hcEnabled: false, ...options,
   });
   const info = await controller.start();
-  t.after(async () => { await controller.stop(); });
+  onBoardCleanup(t, () => controller.stop());
   return info;
 }
 

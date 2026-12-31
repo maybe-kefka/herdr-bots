@@ -1,43 +1,31 @@
 import { spawnSync } from "node:child_process";
-import { globSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { join, relative } from "node:path";
+import { parseArgs } from "node:util";
+import { discoverTests, selectSuite, serialTests, validateSuites } from "./test-suites.mjs";
+import { ensureTmpdir } from "./tmpdir.mjs";
 
-// Run shared hc and timing-sensitive checks after the isolated workers finish.
-const serial = new Set([
-  "board-hc-framed.test.ts", // Connects to a live PTY and checks resize/detach timing.
-  "board-tui-smoke.test.ts", // Drives interactive hc terminals.
-  "board-server.test.ts", // Streams a live hc session through the Board.
-  "pi-faux-boundaries.test.ts", // Exercise live hc launch, delivery and cleanup across faux sessions.
-  "pi-faux-durable-e2e.test.ts",
-  "pi-faux-liveness.test.ts",
-  "pi-faux-mesh.test.ts",
-  "pi-faux-scenarios.test.ts",
-  "pi-faux-tasks-e2e.test.ts",
-  "collab-e2e.test.ts", // Mutates labels and closes live terminal trees.
-  "exec-faux-lifecycle.test.ts", // Drives a live faux parent and its hc jobs.
-  "exec-jobs-hc.test.ts", // Checks job notices and daemon-side auto-removal.
-  "exec-stop.test.ts", // Stops a live job and checks SIGKILL grace and hc probe lock timing.
-  "launch-config.test.ts", // Runs and inspects a background command through hc.
-  "local-cli-e2e.test.ts", // Drives live delivery watchers and terminal cleanup.
-].map(name => join("test", name)));
-
+ensureTmpdir();
 // An invocation from a node:test subprocess starts a fresh suite of its own.
 delete process.env.NODE_TEST_CONTEXT;
 delete process.env.NODE_TEST_WORKER_ID;
 
-const files = globSync(["test/*.test.ts", "packages/board/test/*.test.mjs"], { withFileTypes: true })
-  .filter(entry => entry.isFile())
-  .map(entry => relative(".", join(entry.parentPath, entry.name))).sort();
-for (const name of serial) {
-  if (!files.includes(name)) throw new Error(`Missing serial test: ${name}`);
-}
-const args = process.argv.slice(2);
-const coverageDir = args[0] === "--lcov-dir" ? args.splice(0, 2)[1] : undefined;
-const selected = new Set(args.length ? args.map(file => relative(".", file)) : files);
+const files = discoverTests();
+validateSuites(files);
+const { values, positionals: args } = parseArgs({
+  allowPositionals: true,
+  options: { "lcov-dir": { type: "string" }, suite: { type: "string" } },
+});
+const coverageDir = values["lcov-dir"];
+if (coverageDir) mkdirSync(coverageDir, { recursive: true });
+const suiteFiles = selectSuite(files, values.suite);
+const selected = new Set(args.length ? args.map(file => relative(".", file)) : suiteFiles);
 for (const name of selected) {
   if (!files.includes(name)) throw new Error(`Unknown test file: ${name}`);
+  if (!suiteFiles.includes(name)) throw new Error(`Test file not in ${values.suite} suite: ${name}`);
 }
+const serial = new Set(serialTests);
 const concurrency = Number(process.env.BOTS_TEST_CONCURRENCY ?? Math.max(2, Math.min(availableParallelism() - 1, 8)));
 if (!Number.isSafeInteger(concurrency) || concurrency < 1) {
   throw new Error("BOTS_TEST_CONCURRENCY must be a positive integer");

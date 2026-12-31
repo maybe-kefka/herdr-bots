@@ -33,12 +33,12 @@ function realFixture(t: TestContext) {
     process.stdin.resume();
   `);
   function hcJson(args: string[]) {
-    const res = spawnSync("hc", args, { encoding: "utf8", timeout: 15000 });
+    const res = spawnSync("hc", args, { encoding: "utf8", timeout: 30000 });
     assert.equal(res.status, 0, `${args.join(" ")}\n${res.stdout}\n${res.stderr}`);
     return JSON.parse(res.stdout) as Record<string, unknown>;
   }
   function get(address: string) {
-    const res = spawnSync("hc", ["get", address, "--json"], { encoding: "utf8", timeout: 10000 });
+    const res = spawnSync("hc", ["get", address, "--json"], { encoding: "utf8", timeout: 15000 });
     if (res.status !== 0) return null;
     return JSON.parse(res.stdout) as { state: string; labels: Record<string, string> };
   }
@@ -50,7 +50,7 @@ function realFixture(t: TestContext) {
     else args.push("--no-parent");
     for (const [key, value] of Object.entries(labels)) args.push("--label", `${key}=${value}`);
     args.push("--", process.execPath, script, output);
-    const res = spawnSync("hc", args, { encoding: "utf8", timeout: 15000 });
+    const res = spawnSync("hc", args, { encoding: "utf8", timeout: 30000 });
     assert.equal(res.status, 0, res.stderr || res.stdout);
     const address = JSON.parse(res.stdout).address as string;
     ids.push(address);
@@ -61,11 +61,11 @@ function realFixture(t: TestContext) {
       cwd: root,
       env: cleanEnv({ HC_TERMINAL_ID: sender, HERDR_BOTS_HOME: root }),
       encoding: "utf8",
-      timeout: 20000,
+      timeout: 45000,
     });
   }
   async function waitForFile(file: string, needle: string) {
-    const deadline = Date.now() + 4000;
+    const deadline = Date.now() + 20000;
     while (Date.now() < deadline) {
       try {
         if (readFileSync(file, "utf8").includes(needle)) return true;
@@ -76,8 +76,12 @@ function realFixture(t: TestContext) {
   }
   function cleanup() {
     for (const id of ids.reverse()) {
-      spawnSync("hc", ["kill", id], { encoding: "utf8", timeout: 10000 });
-      spawnSync("hc", ["rm", id], { encoding: "utf8", timeout: 10000 });
+      spawnSync("hc", ["kill", id], { encoding: "utf8", timeout: 30000 });
+      for (let attempt = 0; attempt < 8; attempt += 1) {
+        const removed = spawnSync("hc", ["rm", id], { encoding: "utf8", timeout: 30000 });
+        if (removed.status === 0) break;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+      }
     }
   }
   return { root, ids, hcJson, get, agent, cli, waitForFile, cleanup };

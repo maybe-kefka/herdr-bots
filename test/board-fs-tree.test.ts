@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { BOARD_IMAGE_PREVIEW_LIMIT, BOARD_PREVIEW_LIMIT } from "@herdr-bots/protocol";
 import { createBoardServer } from "@herdr-bots/board/server";
 import { FS_TREE_DEFAULT_LIMIT } from "@herdr-bots/board/server/fs-tree";
 import { setupHome } from "@herdr-bots/board/runner";
+import { onBoardCleanup, temporaryRoot } from "./support/board-server.ts";
 
 function cleanEnv(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env };
@@ -26,8 +26,7 @@ async function request(info: { url: string; token: string }, path: string, init:
 }
 
 function fixture(t: TestContext) {
-  const root = mkdtempSync(join(tmpdir(), "hb-board-fs-tree-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const root = temporaryRoot(t, "hb-board-fs-tree-");
   const boardHome = join(root, "board-home");
   setupHome({ homeDir: boardHome });
   return { root, boardHome };
@@ -51,7 +50,7 @@ async function startBoard(
 ) {
   const controller = createBoardServer({ host: "127.0.0.1", port: 0, hcEnabled: false, env: cleanEnv(), ...options });
   const info = await controller.start();
-  t.after(async () => { await controller.stop(); });
+  onBoardCleanup(t, () => controller.stop());
   return { controller, info };
 }
 

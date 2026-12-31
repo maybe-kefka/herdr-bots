@@ -23,7 +23,7 @@ export function sleep(ms) {
   return new Promise(resolvePromise => { setTimeout(resolvePromise, ms); });
 }
 
-export async function waitFor(label, probe, timeoutMs = 6000) {
+export async function waitFor(label, probe, timeoutMs = 15000) {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
     try {

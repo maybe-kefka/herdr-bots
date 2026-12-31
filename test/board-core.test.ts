@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { boardPaths, canonicalizeFiles } from "@herdr-bots/collab/paths";
@@ -14,12 +13,12 @@ import { createBoardServer } from "@herdr-bots/board/server";
 import { initBot, setupHome } from "@herdr-bots/board/runner";
 import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
 import { installFakeHc } from "./support/fake-hc.mjs";
+import { onBoardCleanup, temporaryRoot } from "./support/board-server.ts";
 
 const BIN = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "board.mjs");
 
 function fixture(t: TestContext) {
-  const root = mkdtempSync(join(tmpdir(), "hb-board-core-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const root = temporaryRoot(t, "hb-board-core-");
   const home = join(root, "home");
   setupHome({ homeDir: home });
   initBot("helper", { homeOpts: home, callerCwd: home });
@@ -401,7 +400,7 @@ test("offline inbox exits while a draft waits and Board keeps the same claim thr
   writeFileSync(oldLock, JSON.stringify({ pid: 2147483647, at: Date.now() - 360_000 }));
   const server = createBoardServer({ home, host: "127.0.0.1", port: 0, env, hcEnabled: true, deliveryIntervalMs: 50 });
   const info = await server.start();
-  t.after(() => server.stop());
+  onBoardCleanup(t, () => server.stop());
   const waitDelivered = async (id: string) => {
     for (let i = 0; i < 100; i++) {
       const delivery = readBoardItem(home, id).delivery;

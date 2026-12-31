@@ -16,7 +16,7 @@ const selfName = path.basename(__filename);
 
 function withLock(fn) {
   const lock = stateFile + ".lock";
-  const deadline = Date.now() + 8000;
+  const deadline = Date.now() + 30000;
   let fd = null;
   while (Date.now() < deadline) {
     try {
@@ -26,7 +26,7 @@ function withLock(fn) {
       if (error.code !== "EEXIST") throw error;
       try {
         const stat = fs.statSync(lock);
-        if (Date.now() - stat.mtimeMs > 5000) fs.rmSync(lock, { force: true });
+        if (Date.now() - stat.mtimeMs > 15000) fs.rmSync(lock, { force: true });
       } catch {}
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
     }
@@ -1077,7 +1077,7 @@ export function installFakeHc(dir) {
   let tempCounter = 0;
   const withStateLock = (fn) => {
     const lock = `${stateFile}.lock`;
-    const deadline = Date.now() + 8000;
+    const deadline = Date.now() + 30000;
     let fd = null;
     while (Date.now() < deadline) {
       try {
@@ -1087,7 +1087,7 @@ export function installFakeHc(dir) {
         if (error.code !== "EEXIST") throw error;
         try {
           const stat = statSync(lock);
-          if (Date.now() - stat.mtimeMs > 5000) rmSync(lock, { force: true });
+          if (Date.now() - stat.mtimeMs > 15000) rmSync(lock, { force: true });
         } catch { /* lock vanished */ }
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
       }

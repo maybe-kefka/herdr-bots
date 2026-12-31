@@ -1,13 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
 import { readBoardServerInfo } from "@herdr-bots/board/client/discovery";
 import { stopBoard } from "@herdr-bots/board/lifecycle";
 import { installFakeHc, type FakeHcTerminal } from "./support/fake-hc.mjs";
+import { onBoardCleanup, temporaryRoot } from "./support/board-server.ts";
 
 const BOARD = join(PACKAGE_ROOT, "skills/herdr-bots/scripts/board.mjs");
 const CLI = join(PACKAGE_ROOT, "skills/herdr-bots/scripts/bots.mjs");
@@ -23,8 +23,7 @@ function cleanEnv(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 }
 
 function workspace(t: test.TestContext) {
-  const root = mkdtempSync(join(tmpdir(), "hb-launch-receipt-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const root = temporaryRoot(t, "hb-launch-receipt-");
   const home = join(root, "home");
   const work = join(root, "work");
   mkdirSync(home, { recursive: true });
@@ -69,7 +68,7 @@ function workspace(t: test.TestContext) {
 
 test("background JSON receipts distinguish interactive targets and async watchers for bots and teams", t => {
   const fx = workspace(t);
-  t.after(() => fx.cleanupAll());
+  onBoardCleanup(t, () => fx.cleanupAll());
   for (const kind of ["bot", "team"] as const) {
     for (const withTask of [false, true]) {
       const name = `hb-receipt-${kind}-${withTask ? "task" : "interactive"}`;
@@ -149,7 +148,7 @@ test("background JSON receipts distinguish interactive targets and async watcher
 
 test("read-only team JSON receipt keeps ro and rejects widening while launch failure returns no receipt", t => {
   const fx = workspace(t);
-  t.after(() => fx.cleanupAll());
+  onBoardCleanup(t, () => fx.cleanupAll());
   const ids: string[] = [];
   try {
     const name = "hb-receipt-review";
@@ -185,7 +184,7 @@ test("read-only team JSON receipt keeps ro and rejects widening while launch fai
 
 test("only Board launches mount a running service and expose its URL and parent", async t => {
   const fx = workspace(t);
-  t.after(() => {
+  onBoardCleanup(t, () => {
     const server = readBoardServerInfo(fx.home);
     if (server) {
       try { process.kill(server.pid, "SIGKILL"); } catch { /* already gone */ }

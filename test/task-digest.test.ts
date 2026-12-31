@@ -18,7 +18,7 @@ import { tryDeliverBoardItem } from "@herdr-bots/collab/delivery";
 import { runtimeEntries } from "@herdr-bots/board/config";
 import { answerBoardItemEntry, createTaskAskEntry, listBoardItems, readBoardItem } from "@herdr-bots/collab/asks";
 import { fixture } from "./support/task-workers.ts";
-import { waitFor } from "./support/board-server.ts";
+import { onBoardCleanup, waitFor } from "./support/board-server.ts";
 
 function resident(t: TestContext) {
   const fx = fixture(t);
@@ -40,7 +40,7 @@ function resident(t: TestContext) {
       env: env(), idleDebounceMs: 100, checkIntervalMs: 10, now: () => now,
       getWorkspaces: () => [home], getItems: () => listBoardItems(home), getTerminals: () => fake.readState().terminals,
     });
-    t.after(() => engine.stop());
+    onBoardCleanup(t, () => engine.stop());
     return {
       stop: () => engine.stop(),
       async tick(elapsed = 0) {

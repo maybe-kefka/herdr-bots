@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { repository } from "./support/quality-repository.ts";
 
@@ -134,12 +135,77 @@ test("empty, deleted and type-only changes need no coverage, unreported new code
   assert.match(missing.output, /Missing LCOV data.*active.ts/);
 });
 
+test("diff coverage merges --lcov-dir reports by line OR and stays compatible with --lcov", t => {
+  const repo = repository(t);
+  const file = "packages/cli/src/main.ts";
+  repo.write(file, "export const a = 1;\n");
+  const base = repo.baseline();
+  repo.write(file, "export const a = 2;\nexport const b = 2;\n");
+  const report = repo.write("reports/02.info", `SF:${file}\nDA:1,0\nDA:2,1\nend_of_record\n`);
+  repo.write("reports/01.info", `SF:${file}\nDA:1,1\nDA:2,0\nend_of_record\n`);
+  const dir = dirname(report);
+  const merged = repo.run("diff-coverage", "--base", base, "--lcov-dir", dir);
+  assert.equal(merged.status, 0, merged.output);
+  assert.match(merged.output, /Diff coverage 2\/2/);
+  const both = repo.run("diff-coverage", "--base", base, "--lcov", join(dir, "01.info"), "--lcov-dir", dir);
+  assert.equal(both.status, 1, both.output);
+  assert.match(both.output, /--lcov/);
+});
+
+test("diff coverage --lcov-dir warns for unloaded modules and fails closed on invalid inputs", t => {
+  const repo = repository(t);
+  const base = repo.baseline();
+  repo.write("packages/cli/src/loaded.ts", "export const a = 1;\n");
+  const missing = "packages/cli/src/unloaded.ts";
+  repo.write(missing, "export const n = 1;\n");
+  const dir = dirname(repo.write("loaded-report/parallel.info", "SF:packages/cli/src/loaded.ts\nDA:1,1\nend_of_record\n"));
+  const unloaded = repo.run("diff-coverage", "--base", base, "--lcov-dir", dir);
+  assert.equal(unloaded.status, 1, unloaded.output);
+  assert.match(unloaded.output, /No LCOV record.*unloaded\.ts/);
+  assert.match(unloaded.output, /unloaded\.ts uncovered lines 1/);
+  assert.match(unloaded.output, /Diff coverage 1\/2/);
+  repo.write("empty-lcov/.keep", "");
+  repo.write("blank-lcov/report.info", "SF:packages/cli/src/other.ts\nend_of_record\n");
+  for (const [dir, pattern] of [
+    ["no-such-lcov-dir", /no-such-lcov-dir/],
+    ["empty-lcov", /No LCOV \.info/],
+    ["blank-lcov", /No LCOV line data/],
+  ]) {
+    const result = repo.run("diff-coverage", "--base", base, "--lcov-dir", dir);
+    assert.equal(result.status, 1, result.output);
+    assert.match(result.output, pattern);
+    assert.doesNotMatch(result.output, /Diff coverage /);
+  }
+  const partialDir = dirname(repo.write("partial-lcov/report.info", "SF:packages/cli/src/loaded.ts\nDA:1,1\nend_of_record\n"));
+  repo.write("packages/cli/src/loaded.ts", "export const a = 1;\nexport const b = 2;\n");
+  const partial = repo.run("diff-coverage", "--base", base, "--lcov-dir", partialDir);
+  assert.equal(partial.status, 1, partial.output);
+  assert.match(partial.output, /Missing LCOV data.*loaded\.ts:2/);
+});
+
+test("native coverage honors explicit TMPDIR and removes collector and map directories", t => {
+  const repo = nativeRepository(t);
+  const temp = mkdtempSync(join(tmpdir(), "diff-coverage-tmp-"));
+  t.after(() => rmSync(temp, { recursive: true, force: true }));
+  repo.env.TMPDIR = temp;
+  repo.write("packages/cli/src/helper.ts", "export const active = 1;\n");
+  repo.write("test/cli-standalone.test.ts", 'import "../packages/cli/src/helper.ts";\n');
+  const result = repo.coverage("--threshold", "0");
+  assert.equal(result.status, 0, result.output);
+  assert.deepEqual(readdirSync(temp).filter(name => /^diff-(?:coverage|maps)-/.test(name)), []);
+  repo.env.TMPDIR = join(temp, "missing");
+  const invalid = repo.coverage("--threshold", "0");
+  assert.equal(invalid.status, 1, invalid.output);
+  assert.match(invalid.output, /missing/);
+});
+
 function nativeRepository(t: TestContext) {
   const repo = repository(t);
   for (const file of readdirSync(import.meta.dirname)) {
     if (file.endsWith(".test.ts")) repo.write(`test/${file}`, "");
   }
   repo.write("test/support/isolated-env.mjs", readFileSync(join(import.meta.dirname, "support/isolated-env.mjs"), "utf8"));
+  repo.write("scripts/tmpdir.mjs", readFileSync(join(import.meta.dirname, "../scripts/tmpdir.mjs"), "utf8"));
   repo.write("package.json", '{"type":"module"}');
   const base = repo.baseline();
   return { ...repo, coverage: (...args: string[]) => repo.run("diff-coverage", "--base", base, ...args) };

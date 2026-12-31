@@ -14,7 +14,10 @@ export const FAUX_DRIVER = join(SUPPORT_DIR, "pi-faux-driver.mjs");
 const hcProbe = spawnSync(process.platform === "win32" ? "where" : "which", ["hc"], { encoding: "utf8" });
 export const hasHc = hcProbe.status === 0 && Boolean(hcProbe.stdout?.trim());
 
-export async function waitFor(predicate, label, timeoutMs = 15000) {
+// Live hc and faux launches can take several seconds under parallel load.
+export const FAUX_WAIT_MS = 30_000;
+
+export async function waitFor(predicate, label, timeoutMs = FAUX_WAIT_MS) {
   const deadline = Date.now() + timeoutMs;
   let lastError = null;
   while (Date.now() < deadline) {
@@ -269,45 +272,62 @@ export default {
   function cleanup() {
     if (cleaned) return;
     cleaned = true;
-    const all = hcListAll();
-    const matched = new Map();
-    const queue = [];
-    const add = address => {
-      if (!address || String(address).includes("/") || matched.has(address)) return;
-      const summary = all.find(entry => entry.address === address);
-      if (summary && !summary.name && !trackedIds.has(address)) return;
-      matched.set(address, summary ?? null);
-      queue.push(address);
+    const errors = [];
+    const step = fn => {
+      try { fn(); } catch (error) { errors.push(error); }
     };
-    for (const id of trackedIds) add(id);
-    for (const entry of all) {
-      if (typeof entry.name === "string" && entry.name.startsWith(prefix)) add(entry.address);
-    }
-    const seenQueries = new Set();
-    while (queue.length) {
-      const address = queue.shift();
-      for (const label of ["owner", "target"]) {
-        const key = `${label}=${address}`;
-        if (seenQueries.has(key)) continue;
-        seenQueries.add(key);
-        const res = spawnSync("hc", ["ls", "--all", "--json", "--label", key], { env: baseEnv, encoding: "utf8", timeout: 12000 });
-        if (res.status !== 0) continue;
-        try {
-          for (const entry of JSON.parse(res.stdout).terminals ?? []) add(entry.address);
-        } catch { /* ignore */ }
+    try {
+      const all = hcListAll();
+      const matched = new Map();
+      const queue = [];
+      const add = address => {
+        if (!address || String(address).includes("/") || matched.has(address)) return;
+        const summary = all.find(entry => entry.address === address);
+        if (summary && !summary.name && !trackedIds.has(address)) return;
+        matched.set(address, summary ?? null);
+        queue.push(address);
+      };
+      for (const id of trackedIds) add(id);
+      for (const entry of all) {
+        if (typeof entry.name === "string" && entry.name.startsWith(prefix)) add(entry.address);
       }
-    }
-    for (const address of matched.keys()) spawnSync("hc", ["kill", address], { env: baseEnv, encoding: "utf8", timeout: 10000 });
-    for (const [address, summary] of matched) {
-      for (let attempt = 0; attempt < 8; attempt += 1) {
-        const res = spawnSync("hc", ["rm", address], { env: baseEnv, encoding: "utf8", timeout: 10000 });
-        // Already removed watchers still have tracked IDs. Retry only terminals present at cleanup.
-        if (res.status === 0 || !summary) break;
-        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+      const seenQueries = new Set();
+      while (queue.length) {
+        const address = queue.shift();
+        for (const label of ["owner", "target"]) {
+          const key = `${label}=${address}`;
+          if (seenQueries.has(key)) continue;
+          seenQueries.add(key);
+          const res = spawnSync("hc", ["ls", "--all", "--json", "--label", key], { env: baseEnv, encoding: "utf8", timeout: 12000 });
+          if (res.status !== 0) continue;
+          try {
+            for (const entry of JSON.parse(res.stdout).terminals ?? []) add(entry.address);
+          } catch { /* ignore */ }
+        }
       }
+      for (const address of matched.keys()) {
+        step(() => spawnSync("hc", ["kill", address], { env: baseEnv, encoding: "utf8", timeout: 10000 }));
+      }
+      for (const [address, summary] of matched) {
+        step(() => {
+          for (let attempt = 0; attempt < 8; attempt += 1) {
+            const res = spawnSync("hc", ["rm", address], { env: baseEnv, encoding: "utf8", timeout: 10000 });
+            // Already removed watchers still have tracked IDs. Retry only terminals present at cleanup.
+            if (res.status === 0 || !summary) break;
+            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+          }
+        });
+      }
+    } catch (error) {
+      errors.push(error);
     }
-    spawnSync("hc", ["server", "stop", "--json"], { env: baseEnv, encoding: "utf8", timeout: 10000 });
-    rmSync(root, { recursive: true, force: true });
+    step(() => {
+      const server = spawnSync("hc", ["server", "stop", "--json"], { env: baseEnv, encoding: "utf8", timeout: 10000 });
+      if (server.error) throw server.error;
+    });
+    step(() => rmSync(root, { recursive: true, force: true }));
+    if (errors.length === 1) throw errors[0];
+    if (errors.length) throw new AggregateError(errors, "faux fixture teardown failed");
   }
 
   t.after(cleanup);

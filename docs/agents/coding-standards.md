@@ -28,12 +28,12 @@
 质量层级独立于工作区的 L1 热记忆和 L2 冷记忆。
 
 - **L1 本地**。用 `npm run test:changed` 选测。界面变更构建后运行 `npm run smoke:ui`，复用本机 Chrome 或 `CHROME_PATH`，检查隔离看板的控制台、页面异常与请求失败。
-- **L2 PR**。运行 `npm run lint`、`npm run typecheck`、`npm run build`、`npm test`、`npm run check:bundle`。暂存后用 `npm run audit:diff -- --staged` 核对跳测、类型逃生、私密信息、门禁放宽及重复代码。对指定基线用 `npm run check:diff-coverage -- --base <ref>` 验证变更可执行行，默认至少 80%，空集单列。
+- **L2 PR**。运行 `npm run lint`、`npm run typecheck`、`npm run build`、`npm run test:only -- --lcov-dir <dir>`、`npm run check:bundle`。暂存后用 `npm run audit:diff -- --staged` 核对跳测、类型逃生、私密信息、门禁放宽及重复代码。复用同一目录运行 `npm run check:diff-coverage -- --base <ref> --lcov-dir <dir>` 验证变更可执行行，默认至少 80%，空集单列，避免重复全量测试。
 - **L3 深度**。`npm test` 含属性测试，保留失败种子。用 `npm run test:mutate -- <file...>` 定向检查核心逻辑，省略文件时按差异选择。结合覆盖报告分析幸存变异，补充能触发失败的断言。
 
-- **测试隔离**。`npm test` 先构建，`npm run test:only` 复用构建。两者都通过 `scripts/run-tests.mjs` 预加载隔离环境，先并行运行隔离文件，再串行运行共享真实 hc 的文件。`BOTS_TEST_CONCURRENCY` 接受正整数。新增共享资源测试时同步维护串行清单与原因。
+- **测试隔离**。`npm test` 先构建，`npm run test:only` 复用构建。两者都通过 `scripts/run-tests.mjs` 预加载隔离环境，先并行运行隔离文件，再串行运行共享真实 `hc` 的文件；并发默认取当前机器安全上限，`BOTS_TEST_CONCURRENCY` 接受正整数覆盖。`npm run test:fast`（隔离单测与 fake 集成）与 `npm run test:e2e`（真 `hc`/pi-faux/重型打包/串行 E2E）互斥且并集等于全量，新增测试默认归入 fast，e2e 清单显式维护；两者均支持 `--lcov-dir`。临时目录尊重显式 `TMPDIR`，未设置时默认规避 tmpfs。新增共享资源测试时同步维护串行清单与原因。
 - **基础包** `@herdr-bots/hc` 仅用 Node 内置模块，`@herdr-bots/protocol` 保持浏览器安全、零依赖。跨包仅用 `exports` 声明的入口。修改公开接口后构建并运行 `npm run test:only -- test/monorepo-foundation.test.ts`，验证独立 ESM 消费、私有路径拒绝和浏览器打包依赖图。
-- **编排库和命令行** `packages/bots` 通过 `@herdr-bots/hc` 使用终端能力，外部运行依赖为 `jsonc-parser`。`packages/cli` 提供独立命令入口。两个包仅按需引用 `protocol` 类型。`packages/collab` 提供 Task 状态与授权、批次选择和路径规则，仓内依赖限于 `protocol`、`bots` 和 `hc`。纯编排入口对协作领域与 Board 的输入预算各为 0 B，见 [ADR 0009](../adr/0009-collab-domain-and-execution-graph.md)。`packages/board` 负责发现、任务用例、HTTP/SSE 与 TUI，禁止和 `packages/cli` 互引。`packages/board-ui` 在仓内仅依赖 `protocol`，见 [ADR 0008](../adr/0008-monorepo-and-board-decoupling.md)。
+- **编排库和命令行** `packages/bots` 通过 `@herdr-bots/hc` 使用终端能力，外部运行依赖为 `jsonc-parser`。`packages/cli` 提供独立命令入口。两个包仅按需引用 `protocol` 类型。`packages/collab` 提供协作领域、v2 SQLite WAL 存储与迁移及 Task/Ask/Artifact/Outbox/观察/Liveness 用例，仓内依赖限于 `protocol`、`bots` 和 `hc`。纯编排入口对协作领域与 Board 的输入预算各为 0 B，见 [ADR 0009](../adr/0009-collab-domain-and-execution-graph.md)。`packages/board` 负责鉴权、发现、CLI/TUI、HTTP/SSE 与进程/终端适配，`packages/board/src/store/` 已清零，旧 store 导出与导入已移除，禁止和 `packages/cli` 互引。`packages/board-ui` 在仓内仅依赖 `protocol`，见 [ADR 0008](../adr/0008-monorepo-and-board-decoupling.md)。
 - **包边界验收** 构建后运行 `npm run test:only -- test/backend-architecture*.test.ts test/monorepo-bots-cli.test.ts test/cli-standalone.test.ts test/skill-bundle-entries.test.ts test/skill-bundle-lazy.test.ts`。架构检查覆盖七包源码与公开导出。仓外消费者只复制包清单、编译产物和声明的依赖，通过 Node 加载钩子检查实际加载的模块。独立入口按分发配置检查 esbuild 全部输入和外部引用。打包 Skill 单独检查轻命令加载。
 - **回归测试有效性**：新增回归单测须构造能真实进入目标分支的前置状态，移除对应修复代码时测试应确定失败。
 - **安全操作范围**：清理脚本与测试终端回收须显式列举目标（`hc` 测试终端在 `finally` 中 `hc kill` + `hc rm`），严禁遍历数据根目录；禁止全仓破坏性 git 操作（`git checkout -- .`、`git reset --hard`、`git clean -fd`）。

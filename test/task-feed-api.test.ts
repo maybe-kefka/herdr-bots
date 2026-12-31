@@ -1,7 +1,6 @@
-import { callJson } from "./support/board-server.ts";
+import { callJson, onBoardCleanup, temporaryRoot } from "./support/board-server.ts";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { createBoardServer, type BoardServerController } from "@herdr-bots/board/server";
@@ -23,8 +22,7 @@ function writeBot(home: string, name: string, spec: Record<string, unknown>) {
 }
 
 function fixture(t: TestContext) {
-  const root = mkdtempSync(join(tmpdir(), "hb-task-feed-api-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const root = temporaryRoot(t, "hb-task-feed-api-");
   const home = join(root, "home");
   const second = join(root, "second");
   const unregistered = join(root, "unregistered");
@@ -52,7 +50,7 @@ async function startServer(t: TestContext, options: Parameters<typeof createBoar
     host: "127.0.0.1", port: 0, hcEnabled: false, ...options,
   });
   const info = await controller.start();
-  t.after(async () => { await controller.stop(); });
+  onBoardCleanup(t, () => controller.stop());
   return { controller, info };
 }
 

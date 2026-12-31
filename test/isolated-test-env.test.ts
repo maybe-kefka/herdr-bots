@@ -1,11 +1,12 @@
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { accessSync, constants, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
+import { e2eTests } from "../scripts/test-suites.mjs";
 import { cleanInheritedEnv, isInheritedEnvKey } from "./support/isolated-env.mjs";
 
 const inheritedKeys = [
@@ -75,6 +76,8 @@ function runnerFixture(t: TestContext, concurrency = "2", timeoutMs?: string) {
   for (const file of files) writeFileSync(join(dir, file), "");
   writeFileSync(join(dir, "support", "nested.test.ts"), 'throw Error("nested file ran");');
   writeFileSync(join(dir, "support", "isolated-env.mjs"), readFileSync(join(PACKAGE_ROOT, "test/support/isolated-env.mjs")));
+  mkdirSync(join(root, "scripts"), { recursive: true });
+  writeFileSync(join(root, "scripts", "tmpdir.mjs"), readFileSync(join(PACKAGE_ROOT, "scripts/tmpdir.mjs")));
   writeFileSync(join(root, "package.json"), '{"type":"module"}');
   const record = join(root, "record");
   function probe(file: string, body = "") {
@@ -90,17 +93,24 @@ function runnerFixture(t: TestContext, concurrency = "2", timeoutMs?: string) {
       ${body}
     `);
   }
-  function run(...args: string[]) {
+  function runWith(extra: NodeJS.ProcessEnv, ...args: string[]) {
     writeFileSync(record, "");
-    const env = { ...process.env, BOTS_CURRENT_BOT: "host", HERDR_BOTS_HOME: "host", BOTS_BOARD_PORT: "4317",
+    const env: NodeJS.ProcessEnv = { ...process.env, BOTS_CURRENT_BOT: "host", HERDR_BOTS_HOME: "host", BOTS_BOARD_PORT: "4317",
       HC_TERMINAL_ID: "host", HC_SCOPE: "host", BOTS_TEST_CONCURRENCY: concurrency, BOTS_TEST_TIMEOUT_MS: timeoutMs };
+    for (const [key, value] of Object.entries(extra)) {
+      if (value === undefined) delete env[key];
+      else env[key] = value;
+    }
     const result = spawnSync(process.execPath, [join(PACKAGE_ROOT, "scripts/run-tests.mjs"), ...args], {
       cwd: root, env, encoding: "utf8", timeout: 30000,
     });
     assert.ifError(result.error);
     return { status: result.status, output: result.stdout + result.stderr, ran: readFileSync(record, "utf8").split("\n").filter(Boolean) };
   }
-  return { dir, files, probe, run };
+  function run(...args: string[]) {
+    return runWith({}, ...args);
+  }
+  return { dir, files, probe, run, runWith };
 }
 
 test("both npm scripts use the same runner and preload isolated workers for selected files", t => {
@@ -209,6 +219,57 @@ for (const failed of ["new-file.test.ts", "collab-e2e.test.ts"]) {
   });
 }
 
+test("suite selection runs only fast or e2e files and rejects unknown suites", t => {
+  const fx = runnerFixture(t);
+  for (const file of [...fx.files]) {
+    if (file !== "new-file.test.ts" && !e2eTests.includes(join("test", file))) rmSync(join(fx.dir, file), { force: true });
+  }
+  fx.probe("new-file.test.ts");
+  fx.probe("collab-e2e.test.ts");
+  fx.probe("skill-bundle.test.ts");
+  const fast = fx.run("--suite", "fast");
+  assert.equal(fast.status, 0, fast.output);
+  assert.deepEqual(fast.ran, ["new-file.test.ts"]);
+  assert.match(fast.output, /parallel: 1 file, concurrency 2/);
+  assert.match(fast.output, /serial: 0 files/);
+  const e2e = fx.run("--suite", "e2e");
+  assert.equal(e2e.status, 0, e2e.output);
+  assert.deepEqual(e2e.ran.sort(), ["collab-e2e.test.ts", "skill-bundle.test.ts"]);
+  assert.match(e2e.output, /parallel: [1-9]\d* files, concurrency 2/);
+  assert.match(e2e.output, /serial: [1-9]\d* files, concurrency 1/);
+  const unknown = fx.run("--suite", "smoke");
+  assert.equal(unknown.status, 1, unknown.output);
+  assert.match(unknown.output, /suite/);
+  assert.deepEqual(unknown.ran, []);
+});
+
+test("--lcov-dir creates missing directories and keeps both phase reports", t => {
+  const fx = runnerFixture(t);
+  fx.probe("new-file.test.ts");
+  fx.probe("collab-e2e.test.ts");
+  const dir = join(fx.dir, "..", "lcov output", "nested");
+  const result = fx.run("--lcov-dir", dir, "test/new-file.test.ts", "test/collab-e2e.test.ts");
+  assert.equal(result.status, 0, result.output);
+  assert.deepEqual(readdirSync(dir).sort(), ["parallel.info", "serial.info"]);
+  assert.deepEqual(result.ran, ["new-file.test.ts", "collab-e2e.test.ts"]);
+});
+
+test("runner preserves explicit TMPDIR and defaults POSIX runs to /var/tmp", t => {
+  const fx = runnerFixture(t);
+  const custom = join(fx.dir, "custom tmp");
+  mkdirSync(custom);
+  fx.probe("new-file.test.ts", 'appendFileSync("tmpdir", (process.env.TMPDIR ?? "") + "\\n");');
+  const output = join(fx.dir, "..", "tmpdir");
+  const explicit = fx.runWith({ TMPDIR: custom }, "test/new-file.test.ts");
+  assert.equal(explicit.status, 0, explicit.output);
+  assert.equal(readFileSync(output, "utf8").trim(), custom);
+  rmSync(output);
+  const fallback = fx.runWith({ TMPDIR: undefined }, "test/new-file.test.ts");
+  assert.equal(fallback.status, 0, fallback.output);
+  const expected = process.platform !== "win32" && varTmpUsable() ? "/var/tmp" : "";
+  assert.equal(readFileSync(output, "utf8").trim(), expected);
+});
+
 test("the runner rejects stale serial entries even during a targeted run", t => {
   const fx = runnerFixture(t);
   rmSync(join(fx.dir, "collab-e2e.test.ts"));
@@ -227,6 +288,61 @@ test("mistyped paths and invalid concurrency fail before launching any file", t 
   const invalid = runnerFixture(t, "0").run("test/collab-e2e.test.ts");
   assert.equal(invalid.status, 1);
   assert.match(invalid.output, /BOTS_TEST_CONCURRENCY/);
+});
+
+function varTmpUsable() {
+  try {
+    accessSync("/var/tmp", constants.W_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+test("preload honors explicit TMPDIR and applies the POSIX default", () => {
+  const preload = join(PACKAGE_ROOT, "test/support/isolated-env.mjs");
+  const args = ["--import", pathToFileURL(preload).href, "-e", "console.log(JSON.stringify({ tmp: process.env.TMPDIR ?? null }))"];
+  const explicit = spawnSync(process.execPath, args, {
+    cwd: PACKAGE_ROOT, env: { ...process.env, TMPDIR: "/custom-call-tmp" }, encoding: "utf8", timeout: 10000,
+  });
+  assert.ifError(explicit.error);
+  assert.equal(explicit.status, 0, explicit.stderr);
+  assert.deepEqual(JSON.parse(explicit.stdout.trim()), { tmp: "/custom-call-tmp" });
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  delete env.TMPDIR;
+  const fallback = spawnSync(process.execPath, args, { cwd: PACKAGE_ROOT, env, encoding: "utf8", timeout: 10000 });
+  assert.ifError(fallback.error);
+  assert.equal(fallback.status, 0, fallback.stderr);
+  const expected = process.platform !== "win32" && varTmpUsable() ? "/var/tmp" : null;
+  assert.deepEqual(JSON.parse(fallback.stdout.trim()), { tmp: expected });
+});
+
+test("preload clears inherited NODE_V8_COVERAGE so child processes stop writing coverage files", t => {
+  const root = temporary(t);
+  const preload = join(PACKAGE_ROOT, "test/support/isolated-env.mjs");
+  const probe = join(root, "probe.mjs");
+  writeFileSync(probe, `
+    import { spawnSync } from "node:child_process";
+    const child = spawnSync(process.execPath, ["-e", "console.log(JSON.stringify(process.env.NODE_V8_COVERAGE ?? null))"], { encoding: "utf8" });
+    if (child.status !== 0) throw new Error(child.stderr);
+    console.log(JSON.stringify({ self: process.env.NODE_V8_COVERAGE ?? null, child: JSON.parse(child.stdout.trim()) }));
+  `);
+  const coverageDir = join(root, "coverage");
+  mkdirSync(coverageDir);
+  const args = ["--import", pathToFileURL(preload).href, probe];
+  const inherited = spawnSync(process.execPath, args, {
+    cwd: root, env: { ...process.env, NODE_V8_COVERAGE: coverageDir }, encoding: "utf8", timeout: 15000,
+  });
+  assert.ifError(inherited.error);
+  assert.equal(inherited.status, 0, inherited.stderr);
+  assert.deepEqual(JSON.parse(inherited.stdout.trim()), { self: null, child: null });
+  assert.deepEqual(readdirSync(coverageDir).filter(name => name.endsWith(".json")).length, 1);
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  delete env.NODE_V8_COVERAGE;
+  const unset = spawnSync(process.execPath, args, { cwd: root, env, encoding: "utf8", timeout: 15000 });
+  assert.ifError(unset.error);
+  assert.equal(unset.status, 0, unset.stderr);
+  assert.deepEqual(JSON.parse(unset.stdout.trim()), { self: null, child: null });
 });
 
 test("preload clears inherited hc terminal identity and isolates the board port", () => {

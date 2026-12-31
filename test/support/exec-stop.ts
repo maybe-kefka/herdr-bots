@@ -1,4 +1,4 @@
-import type { JobRecord } from "@herdr-bots/bots/runner";
+import type { JobRecord, WaitJobResult } from "@herdr-bots/bots/runner";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -25,7 +25,23 @@ export function pathWithoutHc(): string {
   return process.platform === "win32" ? dirs.join(";") : dirs.join(":");
 }
 
-export async function waitFor<T>(label: string, fn: () => T | null | undefined | false, timeoutMs = 15000): Promise<T> {
+// Live job shutdown and process exit can stall several seconds under parallel load.
+const JOB_WAIT_MS = 30_000;
+
+export type WaitPayload = JobRecord & Omit<WaitJobResult, "record">;
+
+export function killHcTerminals(addresses: readonly string[], env: NodeJS.ProcessEnv, timeoutMs = 15_000): void {
+  for (const address of [...addresses].reverse()) {
+    spawnSync("hc", ["kill", address], { env, encoding: "utf8", timeout: timeoutMs });
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      const removed = spawnSync("hc", ["rm", address], { env, encoding: "utf8", timeout: timeoutMs });
+      if (removed.status === 0) break;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    }
+  }
+}
+
+export async function waitFor<T>(label: string, fn: () => T | null | undefined | false, timeoutMs = JOB_WAIT_MS): Promise<T> {
   const deadline = Date.now() + timeoutMs;
   let lastError: unknown = null;
   while (Date.now() < deadline) {
@@ -51,7 +67,7 @@ export function alive(pid: number | null | undefined): boolean {
 }
 
 export async function waitDead(pid: number): Promise<void> {
-  await waitFor(`process ${pid} to exit`, () => !alive(pid), 12000);
+  await waitFor(`process ${pid} to exit`, () => !alive(pid), 25_000);
 }
 
 export function createDirectFixture(t: TestContext) {

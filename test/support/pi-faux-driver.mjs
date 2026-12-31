@@ -63,7 +63,7 @@ function resolvePath(value) {
   return resolve(process.cwd(), value);
 }
 
-async function waitForFile(path, timeoutMs = 15000) {
+async function waitForFile(path, timeoutMs = 30000) {
   const deadline = Date.now() + timeoutMs;
   const full = resolvePath(path);
   while (Date.now() < deadline) {
@@ -95,7 +95,7 @@ async function executeAction(action) {
   }
   if (action.waitFile) {
     const path = action.waitFile.path ?? action.waitFile;
-    const ok = await waitForFile(path, action.waitFile.timeoutMs ?? 15000);
+    const ok = await waitForFile(path, action.waitFile.timeoutMs ?? 30000);
     log({ event: "action", type: "waitFile", path: resolvePath(path), ok });
     return;
   }
@@ -112,7 +112,7 @@ async function executeAction(action) {
       cwd: process.cwd(),
       env: { ...process.env, ...(spec.env ?? {}) },
       encoding: "utf8",
-      timeout: spec.timeoutMs ?? 45000,
+      timeout: spec.timeoutMs ?? 60000,
     };
     const botsEntry = process.env.FAUX_BOTS_ENTRY;
     let res;

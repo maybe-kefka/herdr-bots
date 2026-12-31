@@ -1,16 +1,15 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { createBoardServer, type BoardServerController, type CreateBoardServerOptions } from "@herdr-bots/board/server";
 import {
   FS_WATCH_CONFIG_DIRS, FS_WATCH_DEFAULT_LIMIT, FS_WATCH_DEBOUNCE_MS, FS_WATCH_OVERFLOW_THRESHOLD,
-  type FsWatchStats,
-} from "@herdr-bots/board/server/fs-watch";
+  type FsWatchStats } from "@herdr-bots/board/server/fs-watch";
 import { isBoardFsEvent } from "@herdr-bots/board-ui/shared/lib/fs-stream";
 import type { BoardFsEvent, FsWatchResponse } from "@herdr-bots/protocol/fs-tree";
 import { setupHome } from "@herdr-bots/board/runner";
+import { onBoardCleanup, temporaryRoot } from "./support/board-server.ts";
 
 function cleanEnv(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env };
@@ -30,8 +29,7 @@ async function request(info: { url: string; token: string }, path: string, init:
 }
 
 function fixture(t: TestContext) {
-  const root = mkdtempSync(join(tmpdir(), "hb-board-fs-watch-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const root = temporaryRoot(t, "hb-board-fs-watch-");
   const boardHome = join(root, "board-home");
   setupHome({ homeDir: boardHome });
   return { root, boardHome };
@@ -46,7 +44,7 @@ function makeWorkspace(root: string, name: string): string {
 async function startBoard(t: TestContext, options: CreateBoardServerOptions) {
   const controller = createBoardServer({ host: "127.0.0.1", port: 0, hcEnabled: false, env: cleanEnv(), ...options });
   const info = await controller.start();
-  t.after(async () => { await controller.stop(); });
+  onBoardCleanup(t, () => controller.stop());
   return { controller, info };
 }
 
@@ -64,7 +62,7 @@ function sleep(ms: number): Promise<void> {
   return new Promise(resolve => { setTimeout(resolve, ms); });
 }
 
-async function waitFor<T>(label: string, probe: () => T | undefined | null | false, timeoutMs = 3000): Promise<T> {
+async function waitFor<T>(label: string, probe: () => T | undefined | null | false, timeoutMs = 15000): Promise<T> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
     const value = probe();
@@ -122,7 +120,7 @@ async function openSse(t: TestContext, info: { url: string; token: string }): Pr
   })();
   void pump;
   const readyFrame = await waitFor("SSE ready frame", () => ready, 3000);
-  t.after(() => abort.abort());
+  onBoardCleanup(t, () => abort.abort());
   return {
     clientId: String(readyFrame.clientId),
     fsSeq: Number(readyFrame.fsSeq),

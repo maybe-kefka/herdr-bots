@@ -4,10 +4,9 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { readJobRecord, type JobRecord, type WaitJobResult } from "@herdr-bots/bots/runner";
+import { readJobRecord, type JobRecord } from "@herdr-bots/bots/runner";
+import type { WaitPayload } from "./support/exec-stop.ts";
 import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
-
-type WaitPayload = JobRecord & Omit<WaitJobResult, "record">;
 
 const CLI = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "bots.mjs");
 
@@ -29,7 +28,7 @@ function pathWithoutHc(): string {
   return dirs.join(":");
 }
 
-async function waitFor<T>(label: string, fn: () => T | null | undefined | false, timeoutMs = 10000): Promise<T> {
+async function waitFor<T>(label: string, fn: () => T | null | undefined | false, timeoutMs = 20000): Promise<T> {
   const deadline = Date.now() + timeoutMs;
   let lastError: unknown = null;
   while (Date.now() < deadline) {

@@ -1,35 +1,32 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { readBoardServerInfo } from "@herdr-bots/board/client/discovery";
 import { readBoardItem } from "@herdr-bots/collab/asks";
 import { buildLaunchPlan, executeLaunchPlan, initBot, setupHome } from "@herdr-bots/board/runner";
 import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
-import { foregroundLaunchArgs } from "./support/board-server.ts";
+import { foregroundLaunchArgs, onBoardCleanup, temporaryRoot } from "./support/board-server.ts";
 import { confirmedCollab } from "./support/collab.ts";
 import { installFakeHc } from "./support/fake-hc.mjs";
 
 const BIN = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "board.mjs");
 
 function fixture(t: TestContext, names: string[] = ["home"]) {
-  const root = mkdtempSync(join(tmpdir(), "hb-board-singleton-"));
+  const root = temporaryRoot(t, "hb-board-singleton-");
   const homes = names.map(name => join(root, name));
   for (const home of homes) setupHome({ homeDir: home });
   const fake = installFakeHc(root);
-  const cleanup: Array<() => void> = [() => rmSync(root, { recursive: true, force: true })];
-  t.after(() => {
+  onBoardCleanup(t, () => {
     for (const home of homes) {
       const server = readBoardServerInfo(home);
       if (server) {
         try { process.kill(server.pid, "SIGKILL"); } catch { /* already gone */ }
       }
     }
-    for (const action of cleanup) action();
   });
-  return { root, homes, fake, cleanup };
+  return { root, homes, fake };
 }
 
 function cleanEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
@@ -63,7 +60,7 @@ function pidAlive(pid: number): boolean {
   }
 }
 
-async function waitDead(pid: number, timeoutMs = 4000): Promise<void> {
+async function waitDead(pid: number, timeoutMs = 15000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (pidAlive(pid) && Date.now() < deadline) {
     await new Promise(resolvePromise => setTimeout(resolvePromise, 80));
@@ -285,10 +282,10 @@ test("foreground board keeps host identity, stays discoverable and cleans tempor
   });
   let childStderr = "";
   child.stderr.on("data", chunk => { childStderr += chunk; });
-  t.after(() => { if (child.exitCode === null) child.kill("SIGKILL"); });
+  onBoardCleanup(t, () => { if (child.exitCode === null) child.kill("SIGKILL"); });
 
   let info = readBoardServerInfo(homeA);
-  const deadline = Date.now() + 8000;
+  const deadline = Date.now() + 20000;
   while (Date.now() < deadline) {
     const terminal = fake.readState().terminals.find((entry: { address: string }) => entry.address === "t-fg");
     if (info && terminal?.labels?.board_mode === "foreground" && terminal.labels.board_home === homeA) break;
@@ -349,7 +346,7 @@ test("foreground board keeps host identity, stays discoverable and cleans tempor
   assert.equal(stop.status, 0, stop.stderr);
   assert.equal(JSON.parse(stop.stdout).stopped, true);
   const exitCode = child.exitCode !== null ? child.exitCode : await new Promise<number | null>((resolvePromise) => {
-    const timer = setTimeout(() => resolvePromise(child.exitCode), 4000);
+    const timer = setTimeout(() => resolvePromise(child.exitCode), 15000);
     child.once("close", code => { clearTimeout(timer); resolvePromise(code); });
   });
   assert.equal(exitCode, 0, childStderr);
@@ -396,7 +393,7 @@ test("foreground board restores host labels on SIGINT and SIGTERM immediately af
     let stderr = "";
     child.stdout.on("data", chunk => { stdout += chunk; });
     child.stderr.on("data", chunk => { stderr += chunk; });
-    t.after(() => { if (child.exitCode === null && child.signalCode === null) try { child.kill("SIGKILL"); } catch { /* gone */ } });
+    onBoardCleanup(t, () => { if (child.exitCode === null && child.signalCode === null) try { child.kill("SIGKILL"); } catch { /* gone */ } });
     await new Promise<void>((resolvePromise, reject) => {
       const deadline = setTimeout(() => reject(new Error(`board did not start for ${signal}: ${stderr}`)), 12000);
       const check = () => {

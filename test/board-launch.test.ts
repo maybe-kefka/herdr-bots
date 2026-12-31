@@ -2,19 +2,18 @@ import type { QuickLaunchReceipt } from "@herdr-bots/protocol/launch";
 import { createTaskRecord } from "@herdr-bots/collab/tasks";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { createBoardServer, type CreateBoardServerOptions } from "@herdr-bots/board/server";
 import { readTask, writeTask } from "@herdr-bots/collab/storage";
 import {
-  buildLaunchCliArgs, buildLaunchEnv, parseLaunchPreview, parseLaunchReceipt, parseQuickLaunchBody,
-} from "@herdr-bots/board/server/launch-service";
+  buildLaunchCliArgs, buildLaunchEnv, parseLaunchPreview, parseLaunchReceipt, parseQuickLaunchBody } from "@herdr-bots/board/server/launch-service";
 import { runtimeEntries, withRuntimeEntries } from "@herdr-bots/board/config";
 import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
 import { initBot, setupHome } from "@herdr-bots/board/runner";
 import { installFakeHc, type FakeHcTerminal } from "./support/fake-hc.mjs";
+import { onBoardCleanup, temporaryRoot } from "./support/board-server.ts";
 
 interface LaunchCommand {
   entry: string;
@@ -28,8 +27,7 @@ interface LaunchCommand {
 const BOARD_SERVER_SOURCE = join(PACKAGE_ROOT, "packages", "board", "src", "server");
 
 function fixture(t: TestContext) {
-  const root = mkdtempSync(join(tmpdir(), "hb-launch-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const root = temporaryRoot(t, "hb-launch-");
   const home = join(root, "home");
   setupHome({ homeDir: home });
   return { root, home };
@@ -130,7 +128,7 @@ function receiptOutput(args: readonly string[], receipt: { target: string; watch
 async function startServer(t: TestContext, options: CreateBoardServerOptions) {
   const controller = createBoardServer({ host: "127.0.0.1", port: 0, hcEnabled: false, ...options });
   const info = await controller.start();
-  t.after(async () => { await controller.stop(); });
+  onBoardCleanup(t, () => controller.stop());
   const originalRefresh = controller.refreshTerminals.bind(controller);
   const refreshes: Array<string | undefined> = [];
   controller.refreshTerminals = (reason?: string) => {
@@ -669,10 +667,10 @@ test("default executor launches packaged CLI via fake hc and returns actual term
   const env = fake.env({ ...baseEnv, FAKE_HC_RUN_SKIP_EXEC: "1" });
   const { info, refreshes } = await startServer(t, { home, env });
   const cleanupIds: string[] = [];
-  t.after(() => {
+  onBoardCleanup(t, () => {
     for (const id of cleanupIds) {
-      spawnSync(process.execPath, [fake.scriptPath, "kill", id], { env, encoding: "utf8", timeout: 8000 });
-      spawnSync(process.execPath, [fake.scriptPath, "rm", id], { env, encoding: "utf8", timeout: 8000 });
+      spawnSync(process.execPath, [fake.scriptPath, "kill", id], { env, encoding: "utf8", timeout: 15000 });
+      spawnSync(process.execPath, [fake.scriptPath, "rm", id], { env, encoding: "utf8", timeout: 15000 });
     }
   });
 

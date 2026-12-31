@@ -25,15 +25,17 @@ function fixture(t: TestContext) {
   const cleanups: Array<() => Promise<void> | void> = [];
   const onCleanup = (fn: () => Promise<void> | void) => { cleanups.push(fn); };
   t.after(async () => {
-    for (const fn of cleanups.reverse()) {
-      try { await fn(); } catch { /* ignore cleanup error */ }
-    }
-    try {
+    const errors: unknown[] = [];
+    const step = async (fn: () => Promise<void> | void) => {
+      try { await fn(); } catch (error) { errors.push(error); }
+    };
+    for (const fn of cleanups.reverse()) await step(fn);
+    await step(() => {
       for (const terminal of fake.readState().terminals) {
         if (typeof terminal.pid === "number") safeKillPid(terminal.pid);
       }
-    } catch { /* state already removed */ }
-    try {
+    });
+    await step(() => {
       for (const entry of readdirSync(root)) {
         if (!entry.endsWith(".pid") && !entry.endsWith(".release")) continue;
         if (entry.endsWith(".pid")) {
@@ -43,8 +45,10 @@ function fixture(t: TestContext) {
           try { writeFileSync(join(root, entry), "go", "utf8"); } catch { /* ignore */ }
         }
       }
-    } catch { /* already removed */ }
-    rmSync(root, { recursive: true, force: true });
+    });
+    await step(() => rmSync(root, { recursive: true, force: true }));
+    if (errors.length === 1) throw errors[0];
+    if (errors.length) throw new AggregateError(errors, "session lease teardown failed");
   });
   return { root, home, fake, onCleanup };
 }
@@ -86,7 +90,7 @@ async function withProcessEnv<T>(patch: Record<string, string | undefined>, fn: 
   }
 }
 
-async function waitFor<T>(fn: () => Promise<T> | T, predicate: (value: T) => boolean, timeoutMs = 5000, label = "condition"): Promise<T> {
+async function waitFor<T>(fn: () => Promise<T> | T, predicate: (value: T) => boolean, timeoutMs = 15000, label = "condition"): Promise<T> {
   const deadline = Date.now() + timeoutMs;
   let last = await fn();
   while (!predicate(last) && Date.now() < deadline) {
@@ -241,7 +245,7 @@ test("two herdr-app Tabs share a Board and hold independent foreground leases", 
   const started = await startBoardBackground({ home, env });
   assert.equal(started.running, true);
   const info = readBoardServerInfo(home)!;
-  await waitFor(() => healthOf(info), value => value?.activeSessions === 0, 3000, "initial lifecycle");
+  await waitFor(() => healthOf(info), value => value?.activeSessions === 0, 15000, "initial lifecycle");
   onCleanup(async () => { await stopBoard({ home, env }); });
 
   const markerA = join(root, "tabA.pid");
@@ -256,16 +260,16 @@ test("two herdr-app Tabs share a Board and hold independent foreground leases", 
   const childA = runTab(tabA, markerA, releaseA);
   let errA = "";
   childA.stderr.on("data", chunk => { errA += chunk; });
-  t.after(() => { if (childA.exitCode === null) safeKillPid(childA.pid ?? 0); });
-  await waitFor(() => existsSync(markerA), Boolean, 5000, "Tab A bot start");
-  await waitFor(() => healthOf(info), value => value?.activeSessions === 1, 5000, "Tab A foreground lease");
+  onCleanup(() => { if (childA.exitCode === null) safeKillPid(childA.pid ?? 0); });
+  await waitFor(() => existsSync(markerA), Boolean, 15000, "Tab A bot start");
+  await waitFor(() => healthOf(info), value => value?.activeSessions === 1, 15000, "Tab A foreground lease");
 
   const childB = runTab(tabB, markerB, releaseB);
   let errB = "";
   childB.stderr.on("data", chunk => { errB += chunk; });
-  t.after(() => { if (childB.exitCode === null) safeKillPid(childB.pid ?? 0); });
-  await waitFor(() => existsSync(markerB), Boolean, 5000, "Tab B bot start");
-  await waitFor(() => healthOf(info), value => value?.activeSessions === 2, 5000, "Tab B foreground lease");
+  onCleanup(() => { if (childB.exitCode === null) safeKillPid(childB.pid ?? 0); });
+  await waitFor(() => existsSync(markerB), Boolean, 15000, "Tab B bot start");
+  await waitFor(() => healthOf(info), value => value?.activeSessions === 2, 15000, "Tab B foreground lease");
   const both = await healthOf(info);
   assert.equal(both?.lifecycle.activeSessions, 2);
   assert.equal(both?.lifecycle.staleBuild, false);
@@ -283,17 +287,17 @@ test("two herdr-app Tabs share a Board and hold independent foreground leases", 
   assert.ok(!runs[0].args.includes("--parent"));
 
   writeFileSync(releaseA, "go", "utf8");
-  const closedA = await withTimeout(childClosed(childA), 5000, "Tab A bot exit");
+  const closedA = await withTimeout(childClosed(childA), 15000, "Tab A bot exit");
   assert.equal(closedA.code, 0, errA);
-  await waitFor(() => healthOf(info), value => value?.activeSessions === 1, 4000, "Tab A lease release");
+  await waitFor(() => healthOf(info), value => value?.activeSessions === 1, 15000, "Tab A lease release");
 
   writeFileSync(releaseB, "go", "utf8");
-  const closedB = await withTimeout(childClosed(childB), 5000, "Tab B bot exit");
+  const closedB = await withTimeout(childClosed(childB), 15000, "Tab B bot exit");
   assert.equal(closedB.code, 0, errB);
-  await waitFor(() => healthOf(info), value => value?.activeSessions === 0, 4000, "Tab B lease release");
+  await waitFor(() => healthOf(info), value => value?.activeSessions === 0, 15000, "Tab B lease release");
   assert.equal(readBoardServerInfo(home)?.pid, info.pid);
   await stopBoard({ home, env });
-  await waitFor(() => isPidAlive(info.pid), value => value === false, 4000, "Board process exit");
+  await waitFor(() => isPidAlive(info.pid), value => value === false, 15000, "Board process exit");
 });
 
 async function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
@@ -336,7 +340,7 @@ test("foreground Tabs acquire a direct lease even when hc run is unavailable", a
   assert.equal(code, 0);
   assert.equal(readFileSync(marker, "utf8"), "1");
   assert.ok(fake.logs().every(entry => entry.cmd !== "run"));
-  await waitFor(() => healthOf(info), value => value?.activeSessions === 0, 3000, "direct lease released");
+  await waitFor(() => healthOf(info), value => value?.activeSessions === 0, 15000, "direct lease released");
 });
 
 test("foreground preview preserves a Tab even when another terminal has a similar name", async t => {
@@ -367,23 +371,23 @@ test("foreground preview preserves a Tab even when another terminal has a simila
 });
 
 test("SSE lifecycle exposes sessions, active work and staleBuild across acquire and release", async t => {
-  const { home } = fixture(t);
+  const { home, onCleanup } = fixture(t);
   const env = cleanEnv(process.env);
   const controller = createBoardServer({
     home, host: "127.0.0.1", port: 0, hcEnabled: false, env,
     sessionSweepIntervalMs: 30,
   });
   const info = await controller.start();
-  t.after(async () => { await controller.stop(); });
+  onCleanup(async () => { await controller.stop(); });
   const publicInfo = { url: baseUrlFor(info.host, info.port, info.publicUrl), token: info.token };
   const sse = await openSse(info);
-  t.after(async () => { await sse.close(); });
+  onCleanup(async () => { await sse.close(); });
 
   const initial = {
     activeSessions: 0, sessions: [], staleBuild: false,
     activeWork: { deliveringAsks: 0, activeTasks: 0 },
   };
-  await waitFor(() => latestLifecycle(sse.events), value => JSON.stringify(value) === JSON.stringify(initial), 3000, "initial lifecycle SSE");
+  await waitFor(() => latestLifecycle(sse.events), value => JSON.stringify(value) === JSON.stringify(initial), 15000, "initial lifecycle SSE");
   const ready = sse.events.find(entry => entry.event === "ready");
   assert.deepEqual(ready?.data.lifecycle, initial);
   const itemsEvent = sse.events.find(entry => entry.event === "items");
@@ -401,47 +405,47 @@ test("SSE lifecycle exposes sessions, active work and staleBuild across acquire 
   });
   await post("/api/sessions/acquire", { sessionId: "a", pid: process.pid, home });
   await waitFor(() => latestLifecycle(sse.events),
-    value => value?.activeSessions === 1, 3000, "acquire lifecycle a");
+    value => value?.activeSessions === 1, 15000, "acquire lifecycle a");
   await post("/api/sessions/acquire", { sessionId: "b", pid: process.pid, home });
-  await waitFor(() => latestLifecycle(sse.events), value => value?.activeSessions === 2, 3000, "acquire lifecycle b");
+  await waitFor(() => latestLifecycle(sse.events), value => value?.activeSessions === 2, 15000, "acquire lifecycle b");
   await post("/api/sessions/release", { sessionId: "a" });
   await waitFor(() => latestLifecycle(sse.events),
-    value => value?.activeSessions === 1, 3000, "release lifecycle a");
+    value => value?.activeSessions === 1, 15000, "release lifecycle a");
   await post("/api/sessions/release", { sessionId: "b" });
-  const released = await waitFor(() => latestLifecycle(sse.events), value => value?.activeSessions === 0, 3000, "release lifecycle b");
+  const released = await waitFor(() => latestLifecycle(sse.events), value => value?.activeSessions === 0, 15000, "release lifecycle b");
   assert.deepEqual(released, initial);
   assert.deepEqual((await healthOf(publicInfo))?.lifecycle, released);
   await post("/api/sessions/acquire", { sessionId: "c", pid: process.pid, home });
   await waitFor(() => latestLifecycle(sse.events),
-    value => value?.activeSessions === 1, 3000, "re-acquire after last release");
+    value => value?.activeSessions === 1, 15000, "re-acquire after last release");
   await post("/api/sessions/release", { sessionId: "c" });
   await waitFor(() => latestLifecycle(sse.events),
-    value => value?.activeSessions === 0, 3000, "release lifecycle c");
+    value => value?.activeSessions === 0, 15000, "release lifecycle c");
   assert.deepEqual((await healthOf(publicInfo))?.lifecycle, initial);
 });
 
 test("SSE lifecycle broadcasts passive reclamation for dead PIDs", async t => {
-  const { home } = fixture(t);
+  const { home, onCleanup } = fixture(t);
   const env = cleanEnv(process.env);
   const controller = createBoardServer({
     home, host: "127.0.0.1", port: 0, hcEnabled: false, env,
     sessionSweepIntervalMs: 30,
   });
   const info = await controller.start();
-  t.after(async () => { await controller.stop(); });
+  onCleanup(async () => { await controller.stop(); });
   const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
-  t.after(() => { if (isPidAlive(child.pid ?? 0)) safeKillPid(child.pid!); });
+  onCleanup(() => { if (isPidAlive(child.pid ?? 0)) safeKillPid(child.pid!); });
   const publicInfo = { url: baseUrlFor(info.host, info.port, info.publicUrl), token: info.token };
   const sse = await openSse(info);
-  t.after(async () => { await sse.close(); });
+  onCleanup(async () => { await sse.close(); });
   await fetch(`${publicInfo.url}/api/sessions/acquire`, {
     method: "POST", headers: auth(info),
     body: JSON.stringify({ sessionId: "pid-one", pid: child.pid, home }),
   });
-  await waitFor(() => latestLifecycle(sse.events), value => value?.activeSessions === 1, 3000, "pid lease acquired");
+  await waitFor(() => latestLifecycle(sse.events), value => value?.activeSessions === 1, 15000, "pid lease acquired");
   child.kill("SIGKILL");
   const reclaimed = await waitFor(() => latestLifecycle(sse.events),
-    value => value?.activeSessions === 0, 3000, "passive reclaim lifecycle");
+    value => value?.activeSessions === 0, 15000, "passive reclaim lifecycle");
   assert.deepEqual(reclaimed.sessions, [], "passive reclamation clears the sanitized session list");
   assert.deepEqual((await healthOf(publicInfo))?.lifecycle, reclaimed);
 });

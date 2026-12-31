@@ -11,7 +11,7 @@ import { boardTaskDir } from "@herdr-bots/collab/paths";
 import { readTask } from "@herdr-bots/collab/storage";
 import { buildLaunchPlan, initBot } from "@herdr-bots/board/runner";
 import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
-import { cleanEnv, fixture, startController } from "./support/board-server.ts";
+import { cleanEnv, fixture, onBoardCleanup, startController } from "./support/board-server.ts";
 import { installFakeHc } from "./support/fake-hc.mjs";
 
 const bin = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "board.mjs");
@@ -97,7 +97,7 @@ async function trackBoardRequests(t: TestContext) {
     res.writeHead(503).end();
   });
   server.listen(0, "127.0.0.1");
-  t.after(() => { server.close(); });
+  onBoardCleanup(t, () => { server.close(); });
   await once(server, "listening");
   const address = server.address();
   assert.ok(address && typeof address !== "string");

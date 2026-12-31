@@ -81,16 +81,16 @@ test("faux waits on a live child, an own exec job and an own open ask stay free 
     });
     await waitFor(() => fx.readLog(childScenario.logFile).some(entry => entry.event === "received"),
       "faux child receives task and stays busy", 20000);
-    await waitFor(() => fx.hcGet(child.target)?.state === "live", "live child terminal", 10000);
+    await waitFor(() => fx.hcGet(child.target)?.state === "live", "live child terminal", 20000);
 
     const started = fx.command([
       "exec", "--name", `${fx.prefix}-job`, "--json", "--",
-      process.execPath, "-e", "setTimeout(() => {}, 8000)",
+      process.execPath, "-e", "setTimeout(() => {}, 15000)",
     ], { sender: waitJob.address });
     jobId = JSON.parse(started.stdout).jobId;
     jobOwner = waitJob.address;
     await waitFor(() => fx.hcListByLabel(`job=${jobId}`).some(entry => entry.state === "live"),
-      "live job terminal owned by waiting node", 10000);
+      "live job terminal owned by waiting node", 20000);
 
     const asked = fx.command([
       "ask", "--title", "waiting question", "--scope", `${fx.prefix}-ask`, "--json",

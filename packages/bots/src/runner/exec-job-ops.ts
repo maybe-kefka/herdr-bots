@@ -180,6 +180,7 @@ const SIGNAL_NUMBERS: Record<string, number> = {
 export function formatExitLabel(record: JobRecord): string {
   if (record.exitCode !== null && record.exitCode !== undefined) return String(record.exitCode);
   if (record.signal) return record.signal;
+  if (record.status === "running") return "-";
   return "failed";
 }
 

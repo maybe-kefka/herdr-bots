@@ -11,23 +11,29 @@ import { createBoardItem } from "@herdr-bots/collab/asks";
 import { readBoardServerInfo } from "@herdr-bots/board/client/discovery";
 import { resolveBoardTuiSource } from "@herdr-bots/board/tui/data";
 
-function workspace(t) {
+function workspace() {
   const home = mkdtempSync(join(tmpdir(), "board-headless-"));
   mkdirSync(join(home, ".herdr-bots"));
-  t.after(() => rmSync(home, { recursive: true, force: true }));
   return home;
 }
 
-async function serve(t, { home = workspace(t), withAssets = false, ...options } = {}) {
-  const buildAssetsDir = join(home, "assets");
+async function serve(t, { home, withAssets = false, ...options } = {}) {
+  const root = home ?? workspace();
+  const buildAssetsDir = join(root, "assets");
   if (withAssets) {
     mkdirSync(buildAssetsDir);
     for (const name of ["index.html", "styles.css", "app.js"]) writeFileSync(join(buildAssetsDir, name), name);
   }
-  const server = createBoardServer({ home, buildAssetsDir, port: 0, hcEnabled: false, env: { PATH: "" }, ...options });
+  const server = createBoardServer({ home: root, buildAssetsDir, port: 0, hcEnabled: false, env: { PATH: "" }, ...options });
   const info = await server.start();
-  t.after(() => server.stop());
-  return info;
+  t.after(async () => {
+    try {
+      await server.stop();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+  return { ...info, home: root };
 }
 
 async function assertStream(url, headers) {
@@ -103,7 +109,8 @@ test("only the configured frontend can preflight supported API requests", async 
 test("cross-origin writes, protected resources, health and SSE require the allowed origin and a Bearer token", async t => {
   const { url, token } = await serve(t, { allowOrigin: origin });
   const headers = { Origin: origin, "Sec-Fetch-Site": "cross-site", Authorization: `Bearer ${token}` };
-  const other = workspace(t);
+  const other = workspace();
+  t.after(() => rmSync(other, { recursive: true, force: true }));
   const write = (headers) => fetch(url + "/api/workspaces/register", {
     method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify({ home: other }),
   });
@@ -129,7 +136,8 @@ test("cross-origin writes, protected resources, health and SSE require the allow
 });
 
 test("board start --bg forwards API mode and origin, reuses the service and stops it explicitly", async t => {
-  const cwd = workspace(t);
+  const cwd = workspace();
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const entry = join(import.meta.dirname, "../dist/entry.js");
   const env = { PATH: "", BOTS_BOARD_PORT: "0" };
   const run = (...args) => JSON.parse(execFileSync(process.execPath, [entry, ...args, "--json"], {
@@ -197,7 +205,7 @@ test("same-origin Web login and startup asset snapshot stay separate from extern
 });
 
 test("headless artifact previews only accept their own read token", async t => {
-  const home = workspace(t);
+  const home = workspace();
   const target = join(home, "preview.html");
   writeFileSync(target, "<p>preview</p>");
   const { artifact } = addArtifact({ home, target });
@@ -223,22 +231,25 @@ test("hc background startup forwards the same explicit server settings and calle
 test("online TUI can read a headless service without offering broken Web URLs", async t => {
   const { home } = await serve(t);
   const source = await resolveBoardTuiSource({ home, env: { PATH: "", BOTS_BOARD_PORT: "0" } });
-  t.after(() => source.close());
-  assert.equal(source.kind, "online");
-  await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("Missing TUI ready event")), 5000);
-    source.subscribe({
-      onState() {},
-      onEvent(event) {
-        if (event !== "ready") return;
-        clearTimeout(timer);
-        resolve();
-      },
+  try {
+    assert.equal(source.kind, "online");
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("Missing TUI ready event")), 15000);
+      source.subscribe({
+        onState() {},
+        onEvent(event) {
+          if (event !== "ready") return;
+          clearTimeout(timer);
+          resolve();
+        },
+      });
     });
-  });
-  assert.equal(source.openUrl, null);
-  assert.equal(source.itemUrl("example"), null);
-  assert.deepEqual(await source.fetchItems(), []);
+    assert.equal(source.openUrl, null);
+    assert.equal(source.itemUrl("example"), null);
+    assert.deepEqual(await source.fetchItems(), []);
+  } finally {
+    source.close();
+  }
 });
 
 test("cross-origin raw Ask attachments require Bearer even when a Board cookie is present", async t => {

@@ -209,12 +209,12 @@ test("faux A13: packaged exec lifecycle through a faux parent terminal", {
       const entries = fx.readLog(parentLog.logFile).filter((entry: LogEntry) =>
         entry.event === "received" && String(entry.message).includes(`[JOB] id=${jobId}`));
       return entries.length ? entries : null;
-    }, "faux parent receives [JOB] notice", 15000) as LogEntry[];
+    }, "faux parent receives [JOB] notice", 30000) as LogEntry[];
     assert.equal(received.length, 1, "the [JOB] notice must be delivered once");
     assert.equal(received[0].message, `[JOB] id=${jobId} name=${jobName} exit=SIGTERM log=${logFile}`);
 
-    await waitFor(() => fx.hcGet(jobTerminal) === null, "stopped job terminal auto-removal", 10000);
-    await waitFor(() => fx.hcGet(waitTerminal) === null, "waited job terminal auto-removal", 10000);
+    await waitFor(() => fx.hcGet(jobTerminal) === null, "stopped job terminal auto-removal", 20000);
+    await waitFor(() => fx.hcGet(waitTerminal) === null, "waited job terminal auto-removal", 20000);
     const ownJobNames = new Set([
       `job-${jobId}`.slice(0, 32),
       `job-${waitJobId}`.slice(0, 32),

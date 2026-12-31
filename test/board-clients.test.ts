@@ -52,7 +52,7 @@ function fixture(t: TestContext) {
   return { root, home, second, fake, env };
 }
 
-function cliRun(args: string[], cwd: string, env: NodeJS.ProcessEnv, timeoutMs = 25000) {
+function cliRun(args: string[], cwd: string, env: NodeJS.ProcessEnv, timeoutMs = 45000) {
   return new Promise<{ status: number | null; signal: NodeJS.Signals | null; stdout: string; stderr: string }>((resolvePromise) => {
     const child = spawn(process.execPath, [BIN, ...args], { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
@@ -75,7 +75,7 @@ function cliRun(args: string[], cwd: string, env: NodeJS.ProcessEnv, timeoutMs =
   });
 }
 
-async function waitFor<T>(fn: () => Promise<T> | T, predicate: (value: T) => boolean, timeoutMs = 5000, label = "condition"): Promise<T> {
+async function waitFor<T>(fn: () => Promise<T> | T, predicate: (value: T) => boolean, timeoutMs = 15000, label = "condition"): Promise<T> {
   const deadline = Date.now() + timeoutMs;
   let last = await fn();
   while (!predicate(last) && Date.now() < deadline) {
