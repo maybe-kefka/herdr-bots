@@ -15,7 +15,7 @@ async function collaboration(t) {
   for (const path of [home, host]) mkdirSync(join(path, ".herdr-bots"), { recursive: true });
   const env = { PATH: "" };
   const controller = createBoardServer({
-    home: host, host: "127.0.0.1", port: 0, env, hcEnabled: false, livenessEnabled: false,
+    home, host: "127.0.0.1", port: 0, env, hcEnabled: false, livenessEnabled: false,
     launchExecutor: () => ({ status: 0, stdout: JSON.stringify({ target: "t8321" }), stderr: "" }),
   });
   t.after(async () => {
@@ -168,7 +168,7 @@ test("task commands validate online records, handler groups and resident unread 
   assert.equal(requests.filter(route => route === drop.route).length, 1);
   const tasks = await json("task", "ls");
   assert.equal(tasks.length, 1);
-  assert.deepEqual(await json("task", "ls", "--home", host, "--no-board"), tasks);
+  assert.deepEqual(await json("task", "ls", "--no-board"), tasks);
   const [task] = tasks;
   drop.route = "GET /api/tasks";
   for (const invalid of [[], {}, { tasks: [task, {}] }]) {
@@ -221,14 +221,14 @@ test("online resident selection, implicit Ask and task replies use the Board's o
   assert.equal((await json("task", "show")).id, task.id);
   const ask = await json("ask", "--title", "Choose", "--field", "note:text:Answer");
   assert.equal(ask.taskId, task.id);
-  assert.equal(ask.home, host);
+  assert.equal(ask.home, home);
   assert.ok(requests.includes("POST /api/task-context/resolve"));
   assert.ok(requests.includes("POST /api/tasks/" + task.id + "/asks"));
-  await json("inbox", "reply", ask.id, "--home", host, "--answer", "note=ready", "--no-send");
+  await json("inbox", "reply", ask.id, "--home", home, "--answer", "note=ready", "--no-send");
   drop.route = "POST /api/tasks/" + task.id + "/reply";
   await assert.rejects(json("task", "reply", "--message", "Received", "--ack", eventId), /verify/i);
   assert.equal(requests.filter(route => route === drop.route).length, 1);
-  const { timeline } = await json("task", "show", task.id, "--home", host, "--no-board");
+  const { timeline } = await json("task", "show", task.id, "--no-board");
   assert.deepEqual(timeline.filter(event => event.text === "Received").map(event => event.ackEventIds), [[eventId]]);
   assert.equal(timeline.find(event => event.itemId === ask.id).status, "answered");
   assert.equal((await json("task", "use", "--clear")).state, "none");
@@ -261,9 +261,9 @@ test("online path references and resident context require a direct local Bearer 
       assert.equal(await post(path, headers, body), 403, path);
     }
   }
-  assert.equal(await post("/api/items", bearer, { home, title: "Unregistered" }), 400);
-  assert.equal(await post("/api/artifacts", bearer, { home, target: "https://example.test" }), 400);
-  assert.equal(await post("/api/items", bearer, { home: host, title: "Invalid", taskId: "task-test" }), 400);
+  assert.equal(await post("/api/items", bearer, { home: host, title: "Unregistered" }), 400);
+  assert.equal(await post("/api/artifacts", bearer, { home: host, target: "https://example.test" }), 400);
+  assert.equal(await post("/api/items", bearer, { home, title: "Invalid", taskId: "task-test" }), 400);
   assert.deepEqual(await json("inbox", "ls", "--home", host, "--no-board"), []);
   assert.deepEqual(await json("artifact", "ls", "--home", host, "--no-board"), []);
 });

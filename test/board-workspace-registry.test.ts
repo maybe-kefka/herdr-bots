@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { loadConfig, resolveBoardConfig, resolveBoardSettings } from "@herdr-bots/board/config";
+import { boardPaths } from "@herdr-bots/collab/paths";
 import { createBoardServer } from "@herdr-bots/board/server";
 import { setupHome } from "@herdr-bots/board/runner";
 import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
@@ -159,6 +160,8 @@ test("workspace registry API registers, switches, persists, cleans stale entries
     path: second, name: "second", host: false, valid: true, isDefault: false,
   });
   assert.equal(readFileSync(join(second, "keep.txt"), "utf8"), "do not touch\n");
+  assert.equal(existsSync(boardPaths(second).database), false, "registration never creates a workspace database");
+  assert.equal(existsSync(join(second, ".herdr-bots")), false, "registration never writes into user workspace files");
 
   // Symlink aliases resolve to the same canonical registration.
   const alias = join(root, "second-alias");
@@ -231,6 +234,8 @@ test("workspace registry API registers, switches, persists, cleans stale entries
   assert.equal(removedDefault.json.defaultWorkspace, home);
   assert.equal(removedDefault.json.defaultWorkspaceSource, "host");
   assert.equal(readFileSync(join(second, "keep.txt"), "utf8"), "do not touch\n");
+  assert.equal(existsSync(boardPaths(second).database), false, "unregistering never creates or moves data into the workspace");
+  assert.equal(existsSync(join(second, ".herdr-bots")), false);
   payload = await readWorkspaces(restarted.info);
   assert.deepEqual(payload.workspaces, [home]);
 

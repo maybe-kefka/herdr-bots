@@ -1,5 +1,6 @@
 // 看板后台启动与复用（hc 后台终端或 detached 进程）。
 import { spawn } from "node:child_process";
+import { chmodSync, closeSync, openSync } from "node:fs";
 import { isRecord } from "@herdr-bots/protocol";
 import { discoverBoardSync, findBoardHcTerminal, postBoardJsonSync, probeBoardHealthSync, readBoardServerInfo } from "../client/discovery.js";
 import { BOARD_TERMINAL_NAME, type BoardServerInfo } from "../client/types.js";
@@ -7,6 +8,7 @@ import { hcAvailable, hcRun, type HcExecOptions } from "@herdr-bots/hc/cli";
 import { runtimeEntries } from "../config/runtime-entries.js";
 import { assertBoardHealthSync, discoveryOptions, lifecycleSnapshotSync, resolveBoardOptions, sleepSync, type ResolvedBoardOptions } from "./helpers.js";
 import { registerBoardWorkspaceSync, runningReport } from "./status.js";
+import { appendBoardLog, boardLogFailureContext, boardLogPreloadUrl, prepareBoardLog, redactBoardLogText } from "./board-log.js";
 import type { BoardStartOptions, BoardStatusReport } from "./types.js";
 
 interface HcBoardTerminal {
@@ -71,13 +73,33 @@ export function hcBackgroundArgs(options: ResolvedBoardOptions): string[] {
     "--label", `board_host=${host}`,
   ];
   if (publicUrl) args.push("--label", `board_public_url=${publicUrl}`);
-  args.push("--", process.execPath, ...boardStartArgs({ ...options, callerPath: boardForwardedPath(env) }));
+  args.push("--", process.execPath, "--import", boardLogPreloadUrl(), ...boardStartArgs({ ...options, callerPath: boardForwardedPath(env) }));
   return args;
 }
 
 function spawnDetachedBoard(options: ResolvedBoardOptions): void {
-  const child = spawn(process.execPath, boardStartArgs(options), { detached: true, stdio: "ignore", env: options.env });
-  child.unref();
+  const logFile = prepareBoardLog(options.home);
+  let fd: number | undefined;
+  try {
+    fd = openSync(logFile, "a", 0o600);
+    if (process.platform !== "win32") {
+      try { chmodSync(logFile, 0o600); } catch { /* best-effort */ }
+    }
+    const child = spawn(process.execPath, ["--import", boardLogPreloadUrl(), ...boardStartArgs(options)], {
+      detached: true,
+      stdio: ["ignore", "ignore", fd],
+      env: {
+        ...options.env,
+        BOTS_BOARD_STDERR_FD_LOG: "1",
+      },
+    });
+    child.on("error", () => undefined);
+    child.unref();
+  } finally {
+    if (fd !== undefined) {
+      try { closeSync(fd); } catch { /* child owns its copy */ }
+    }
+  }
 }
 
 function registeredWorkspacesSync(info: BoardServerInfo, requestedHome: string): {
@@ -149,10 +171,7 @@ export async function startBoardBackground(options: BoardStartOptions): Promise<
     let lastError = "";
     for (let attempt = 0; attempt < 5; attempt++) {
       cleanupFinishedBoardTerminals(hcOptions);
-      const res = hcRun(
-        hcBackgroundArgs(resolved),
-        { env, timeout: 15000 },
-      );
+      const res = hcRun(hcBackgroundArgs(resolved), { env, timeout: 15000 });
       if (res.status === 0) {
         const info = waitForLocalHealthSync(home, 15000);
         if (info) {
@@ -167,6 +186,7 @@ export async function startBoardBackground(options: BoardStartOptions): Promise<
       } else {
         lastError = `${res.stdout ?? ""}${res.stderr ?? ""}`.trim() || (res.error ? res.error.message : "hc run failed");
       }
+      appendBoardLog(home, `background start attempt ${attempt + 1}/5 failed: ${lastError}`, "lifecycle");
       // 竞态：另一工作区可能刚启动了唯一实例，复用并注册当前工作区。
       sleepSync(300);
       discovery = discoverBoardSync(home, discoverOptions);
@@ -183,12 +203,21 @@ export async function startBoardBackground(options: BoardStartOptions): Promise<
         });
       }
     }
-    throw new Error(`Failed to start background board via hc: ${lastError}`);
+    throw new Error(`Failed to start background board via hc: ${redactBoardLogText(home, lastError)}${boardLogFailureContext(home)}`);
   }
 
-  spawnDetachedBoard(resolved);
+  try {
+    spawnDetachedBoard(resolved);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    appendBoardLog(home, `detached spawn failed: ${message}`, "lifecycle");
+    throw new Error(`Failed to start background board process: ${redactBoardLogText(home, message)}${boardLogFailureContext(home)}`);
+  }
   const info = waitForLocalHealthSync(home, 10000);
-  if (!info) throw new Error("Board process did not become healthy");
+  if (!info) {
+    appendBoardLog(home, `background start failed: board process did not become healthy`, "lifecycle");
+    throw new Error(`Board process did not become healthy${boardLogFailureContext(home)}`);
+  }
   const registered = registerBoardWorkspaceSync(info, home);
   return syncRunningReport(info, home, { hcTerminal: null, source: "process", started: true, reused: false, registered });
 }

@@ -3,7 +3,7 @@ import { claimAnswer, publishDeliveries, type DeliveryOptions, queuedDelivery, s
 import { settleDelivery, tryCommitDelivery } from "../adapters/sqlite/queue.js";
 import { canSendOutgoing, prepareOutgoing } from "./flush-batch.js";
 import {
-  readTerminalDelivery, runTerminalDeliveryHolder, waitForTerminalDelivery,
+  readTerminalDelivery, runTerminalDeliveryHolder, transportRootFromEnv, waitForTerminalDelivery,
   type QueuedDelivery, type TerminalReceipt,
 } from "@herdr-bots/hc/delivery";
 import { isRecord, type BoardItem } from "@herdr-bots/protocol/types";
@@ -34,8 +34,9 @@ export function tryDeliverBoardItem(home: string, id: string, options: DeliveryO
   if (target && options.hc !== false) {
     publishDeliveries(home, options.env ?? process.env, { target, until: deliveryId, entry: options.entry });
   }
-  const result = options.waitMs === 0 ? readTerminalDelivery(home, deliveryId)
-    : waitForTerminalDelivery(home, deliveryId, options.waitMs);
+  const transportRoot = transportRootFromEnv(options.env ?? process.env);
+  const result = options.waitMs === 0 ? readTerminalDelivery(home, deliveryId, transportRoot)
+    : waitForTerminalDelivery(home, deliveryId, options.waitMs, transportRoot);
   if (result.status === "queued" || result.status === "retryable") return item;
   return tryCommitDelivery(home, () => {
     const latest = readBoardItem(home, id);
@@ -84,7 +85,7 @@ export async function runDeliveryHolder(
   home: string, deliveryId: string, confirm?: (result: TerminalReceipt, context: unknown) => unknown,
 ): Promise<void> {
   await runTerminalDeliveryHolder({
-    home, id: deliveryId, infrastructureKind,
+    home, transportRoot: home, id: deliveryId, infrastructureKind,
     prepareBatch: queue => isRecord(queue[0].context) && queue[0].context.kind === "outbox"
       ? prepareOutgoing(home, queue) : prepareFollowups(home, taskPrefix(queue)),
     canSend(target, raw, terminal) {

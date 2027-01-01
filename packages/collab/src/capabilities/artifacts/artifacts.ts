@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { existsSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import type { AssetScope } from "@herdr-bots/protocol/asset-scope";
 import { isAssetScope } from "@herdr-bots/protocol/asset-scope";
@@ -7,12 +8,16 @@ import {
   artifactExists, artifactIsDirectory, canonicalSource, classifyLocalTarget,
 } from "../../adapters/artifact-files.js";
 import { commitArtifact, deleteArtifact, listStoredArtifacts, readStoredArtifact } from "../../adapters/sqlite/assets.js";
+import { boardPaths } from "../../adapters/paths.js";
 import { workspaceIdFor } from "../../adapters/workspace-identity.js";
 import { ArtifactError } from "../../model/errors.js";
 import { ARTIFACT_ID_PATTERN, ARTIFACT_NAME_PATTERN } from "../../model/artifacts.js";
 import type { BoardArtifact } from "../../model/records.js";
 
 export { ArtifactError } from "../../model/errors.js";
+export {
+  findArtifactByToken, queryArtifacts, type ArtifactPage, type ArtifactQuery,
+} from "../../adapters/sqlite/queries.js";
 export {
   ARTIFACT_ENTRIES_MAX, ARTIFACT_ENTRIES_MAX_DEPTH, ARTIFACT_ID_PATTERN, ARTIFACT_MAX_FILE_BYTES,
   ARTIFACT_NAME_PATTERN, ARTIFACT_TEXT_LIMIT,
@@ -52,7 +57,6 @@ interface AddArtifactOptions {
   entry?: string | null;
   cwd?: string;
   assetScope?: AssetScope;
-  artifactHome?: string;
 }
 
 interface AddArtifactResult {
@@ -126,6 +130,11 @@ export function addArtifact(options: AddArtifactOptions): AddArtifactResult {
   if (!isAssetScope(requestedScope)) {
     throw new ArtifactError("Invalid artifact asset scope", 400);
   }
+  if (!existsSync(boardPaths(home).database)
+    && (requestedScope.kind === "task" || requestedScope.workspaceId !== workspaceIdFor(home))) {
+    const id = requestedScope.kind === "task" ? requestedScope.taskId : requestedScope.workspaceId;
+    throw new ArtifactError(`${requestedScope.kind === "task" ? "Task" : "Workspace"} scope not found: ${id}`, 404, "scope_not_found");
+  }
   return commitArtifact(home, requestedScope, name, existing => {
     const now = new Date().toISOString();
     const defaultTitle = sourceType === "url"
@@ -142,7 +151,7 @@ export function addArtifact(options: AddArtifactOptions): AddArtifactResult {
       source,
       entry,
       readToken: sourceType === "local" ? (existing?.sourceType === "local" && existing.readToken ? existing.readToken : newReadToken()) : null,
-      home: existing?.home ?? options.artifactHome ?? home,
+      home: existing?.home ?? home,
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
     };

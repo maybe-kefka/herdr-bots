@@ -336,6 +336,7 @@ test("first open after archive interruption resumes verified files without reimp
     if (restricted) chmodSync(dirname(file), 0o700);
   }
   assert.deepEqual(readTask(home, task.id), task);
+  createBoardItem({ home, title: "Resume archive" });
   assert.equal(existsSync(file), false);
   assert.equal(migrateBoard(home).imported, 0);
 });
@@ -355,12 +356,12 @@ test("store migration: an unsafe archive directory keeps the source pending unti
   assert.deepEqual(report.skipped, ["old.lock"]);
   assert.deepEqual(report.warnings, ["old.lock: Unsafe backup path"]);
   const warn = t.mock.method(console, "warn", () => {});
-  listTasks(home);
+  createBoardItem({ home, title: "Archive probe" });
   assert.deepEqual(warn.mock.calls[0].arguments, ["Board migration: old.lock: Error: Unsafe backup path"]);
   assert.equal(readFileSync(source, "utf8"), "{}");
   assert.equal(existsSync(join(dir, "..", "outside")), false);
   withBoardDatabase(home, db => db.exec("UPDATE legacy_archive SET backup='recovered'"));
-  listTasks(home);
+  createBoardItem({ home, title: "Archive probe second" });
   assert.equal(warn.mock.callCount(), 1);
   assert.equal(existsSync(source), false);
   assert.equal(readFileSync(join(dir, "recovered", "old.lock"), "utf8"), "{}");

@@ -1,14 +1,23 @@
 import { createHash } from "node:crypto";
 import type { TaskRecord } from "@herdr-bots/protocol/tasks";
 import { listTasks } from "../adapters/storage.js";
-import { listBoardItems } from "../capabilities/asks/items.js";
+import { withReadableDatabase } from "../adapters/sqlite/connection.js";
+import { traceSql } from "../adapters/sqlite/trace.js";
 
 interface ActiveWork {
   deliveringAsks: number;
   activeTasks: number;
 }
 
-const EMPTY_ACTIVE_WORK: ActiveWork = { deliveringAsks: 0, activeTasks: 0 };
+function countDeliveringAsks(home: string): number {
+  const sql = "SELECT count(*) AS n FROM asks WHERE json_extract(delivery, '$.status') = 'delivering'";
+  return withReadableDatabase<number>(home, () => 0, db => {
+    traceSql("active-work:delivering-asks", sql);
+    const row = db.prepare(sql).get();
+    const raw = row && typeof row === "object" && "n" in row ? row.n : 0;
+    return typeof raw === "number" ? raw : Number(raw ?? 0);
+  });
+}
 
 export class HostTaskFeed {
   private signature = "";
@@ -24,21 +33,12 @@ export class HostTaskFeed {
   }
 }
 
-export function collectActiveWork(workspaces: readonly string[], host: string) {
-  let hostTasks: TaskRecord[] | undefined;
-  const work: ActiveWork = { ...EMPTY_ACTIVE_WORK };
-  for (const workspace of workspaces) {
-    let items: ReturnType<typeof listBoardItems>;
-    try { items = listBoardItems(workspace); } catch { items = []; }
-    for (const item of items) {
-      if (item.delivery?.status === "delivering") work.deliveringAsks += 1;
-    }
-    let tasks: ReturnType<typeof listTasks>;
-    try { tasks = listTasks(workspace); } catch { continue; }
-    if (workspace === host) hostTasks = tasks;
-    for (const task of tasks) {
-      if (task.status === "working") work.activeTasks += 1;
-    }
-  }
+// Active work is a single-store projection: every workspace in the store shares one database.
+export function collectActiveWork(storeHome: string): { work: ActiveWork; hostTasks: TaskRecord[] } {
+  const hostTasks = listTasks(storeHome);
+  const work: ActiveWork = {
+    deliveringAsks: countDeliveringAsks(storeHome),
+    activeTasks: hostTasks.filter(task => task.status === "working").length,
+  };
   return { work, hostTasks };
 }

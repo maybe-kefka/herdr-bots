@@ -19,6 +19,9 @@ export {
 } from "../adapters/ask-files.js";
 export { readBoardFilePreview, readBoardFileRaw } from "../capabilities/asks/preview.js";
 export { createBoardItem, listBoardItems, readBoardItem, writeBoardItem } from "../capabilities/asks/items.js";
+export {
+  queryBoardItems, type AskStatusFilter, type BoardItemPage, type BoardItemQuery,
+} from "../adapters/sqlite/queries.js";
 export { finishAnswer } from "../delivery/answer.js";
 export {
   formatAnswerValue, formatBoardReply, queueAnswer, saveBoardAnswers,

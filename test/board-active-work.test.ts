@@ -11,6 +11,8 @@ import { createTaskRecord, finishTask } from "@herdr-bots/collab/tasks";
 import { writeTask } from "@herdr-bots/collab/storage";
 import { collectActiveWork, HostTaskFeed } from "@herdr-bots/collab/active-work";
 import { setupHome } from "@herdr-bots/board/runner";
+import { WorkspaceRegistry } from "@herdr-bots/collab/registry";
+import { createCollaboration } from "@herdr-bots/collab/scoped";
 
 function cleanEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...base };
@@ -125,8 +127,12 @@ async function openSse(info: BoardServerInfo) {
   };
 }
 
-function writeDeliveringAsk(home: string, title: string): BoardItem {
-  const created = createBoardItem({ home, title, replyTo: "t-busy", env: cleanEnv() });
+function workspaceIdOf(path: string): string {
+  return createCollaboration({ home: path }).workspace().scope.workspaceId;
+}
+
+function writeDeliveringAsk(home: string, workspaceId: string, title: string): BoardItem {
+  const created = createBoardItem({ home, workspaceId, title, replyTo: "t-busy", env: cleanEnv() });
   return writeBoardItem(home, {
     ...created,
     status: "answered",
@@ -160,7 +166,8 @@ test("health and SSE track delivering asks across workspaces while sessions are 
   await sse.waitForEvent("lifecycle", frame => frame.json.activeSessions === 0
     && frame.json.activeWork?.deliveringAsks === 0 && frame.json.activeWork?.activeTasks === 0);
 
-  const ask = writeDeliveringAsk(second, "Cross-workspace delivery");
+  const secondId = workspaceIdOf(second);
+  const ask = writeDeliveringAsk(home, secondId, "Cross-workspace delivery");
   await waitFor(() => health(info), value => value?.lifecycle?.activeWork?.deliveringAsks === 1 && value?.lifecycle?.activeWork?.activeTasks === 0);
   await sse.waitForEvent("lifecycle", frame => frame.json.activeWork?.deliveringAsks === 1 && frame.json.activeWork?.activeTasks === 0);
 
@@ -168,7 +175,7 @@ test("health and SSE track delivering asks across workspaces while sessions are 
   assert.equal(kept?.activeWork.deliveringAsks, 1);
   assert.equal(kept!.activeSessions, 0);
 
-  writeBoardItem(second, {
+  writeBoardItem(home, {
     ...ask,
     delivery: { status: "delivered", target: "t-busy", attempts: 1, deliveredAt: new Date().toISOString() },
   });
@@ -234,7 +241,8 @@ test("task creation updates active work immediately without waiting for session 
 
 test("active work counts delivering asks and working tasks across workspaces and tracks host feed changes", t => {
   const { home, second } = fixture(t);
-  writeDeliveringAsk(second, "Cross-workspace delivery");
+  new WorkspaceRegistry(home).register(second);
+  writeDeliveringAsk(home, workspaceIdOf(second), "Cross-workspace delivery");
   const owner = (workspace: string) => ({ name: "supervisor", workspace, session: "resident" as const, terminalId: "t9911" });
   const working = createTaskRecord({
     id: "task-home-working", home, title: "Working", workspace: home, cwd: home, source: "board", owner: owner(home),
@@ -246,16 +254,16 @@ test("active work counts delivering asks and working tasks across workspaces and
     id: "task-home-done", home, title: "Done", workspace: home, cwd: home, source: "board", owner: owner(home),
   });
   const remote = createTaskRecord({
-    id: "task-second-working", home: second, title: "Remote", workspace: second, cwd: second, source: "board", owner: owner(second),
+    id: "task-second-working", home, title: "Remote", workspace: second, cwd: second, source: "board", owner: owner(second),
   });
   writeTask(home, working);
   writeTask(home, { ...waiting, status: "waiting" });
   writeTask(home, finishTask(done, { actorName: "supervisor" }));
-  writeTask(second, remote);
+  writeTask(home, remote);
 
-  const { work, hostTasks } = collectActiveWork([home, second], home);
+  const { work, hostTasks } = collectActiveWork(home);
   assert.deepEqual(work, { deliveringAsks: 1, activeTasks: 2 });
-  assert.deepEqual(hostTasks?.map(entry => entry.id).sort(), [working.id, waiting.id, done.id].sort());
+  assert.deepEqual(hostTasks.map(entry => entry.id).sort(), [working.id, waiting.id, done.id, remote.id].sort());
 
   const queuedEvent = {
     id: "msg-queued", taskId: working.id, at: working.createdAt, kind: "message" as const,

@@ -1,5 +1,5 @@
 import type { TerminalReceipt } from "@herdr-bots/hc/delivery";
-import { waitForTerminalDelivery } from "@herdr-bots/hc/delivery";
+import { transportRootFromEnv, waitForTerminalDelivery } from "@herdr-bots/hc/delivery";
 import { isRecord } from "@herdr-bots/protocol/types";
 import {
   collabContext, collabReceipt, confirmCollabDelivery as confirm,
@@ -62,7 +62,7 @@ export function submitWorkerDelivery(
   publishDeliveries(home, process.env, {
     target: target.address, until: id, entry: options.entry,
   });
-  return collabReceipt(waitForTerminalDelivery(home, id), context);
+  return collabReceipt(waitForTerminalDelivery(home, id, undefined, transportRootFromEnv()), context);
 }
 
 export async function confirmWorkerDelivery(

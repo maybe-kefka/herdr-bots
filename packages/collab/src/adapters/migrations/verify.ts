@@ -61,7 +61,7 @@ export function importLegacy(db: DatabaseSync, migration: Migration): void {
 // Only committed receipts reach this step. A crash on either side of rename
 // leaves a recoverable claim. Never overwrite another backup or move changed bytes.
 export function archiveLegacy(db: DatabaseSync, home: string, migration?: ArchiveReporter): void {
-  const pending = db.prepare("SELECT * FROM legacy_archive").all();
+  const pending = db.prepare("SELECT * FROM legacy_archive WHERE source NOT LIKE 'import:%'").all();
   if (!pending.length) return;
   const { dir } = boardPaths(home);
   const complete = db.prepare("DELETE FROM legacy_archive WHERE source=? AND hash=?");

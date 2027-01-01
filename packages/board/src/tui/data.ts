@@ -1,5 +1,8 @@
-import { answerBoardItemEntry, listBoardItems, readBoardItem } from "@herdr-bots/collab/asks";
+import { answerBoardItemEntry } from "@herdr-bots/collab/asks";
 import { tryDeliverBoardItem } from "@herdr-bots/collab/delivery";
+import {
+  listOfflineWorkspaceItems, requireOfflineWorkspaceItem,
+} from "./offline-workspace.js";
 import { isRecord, type BoardItem } from "@herdr-bots/protocol";
 import { isCommandItem } from "@herdr-bots/collab/assets";
 import { baseUrlFor, discoverBoard, postBoardJson, tokenUrlFor } from "../client/discovery.js";
@@ -234,29 +237,36 @@ export function createOnlineBoardTuiSource(
     },
   };
 }
-export function createOfflineBoardTuiSource(home: string, env: NodeJS.ProcessEnv = process.env): BoardTuiDataSource {
+export function createOfflineBoardTuiSource(
+  storeHome: string,
+  env: NodeJS.ProcessEnv = process.env,
+  options: { workspaceHome?: string } = {},
+): BoardTuiDataSource {
   let closed = false;
+  const workspaceHome = options.workspaceHome ?? storeHome;
+  const boundTaskId = env.BOTS_TASK_ID?.trim();
   return {
     kind: "offline",
-    home,
+    home: storeHome,
     boardInfo: null,
     boardBaseUrl: null,
     openUrl: null,
     itemUrl() { return null; },
     async fetchItems() {
-      return listBoardItems(home);
+      return listOfflineWorkspaceItems(storeHome, workspaceHome, boundTaskId);
     },
     async fetchTerminals() {
       return { available: false, terminals: [] };
     },
     async submitAnswers(item, answers) {
-      answerBoardItemEntry(home, item.id, answers);
-      return tryDeliverBoardItem(home, item.id, { env, entry: runtimeEntries().boardEntry });
+      requireOfflineWorkspaceItem(storeHome, workspaceHome, item.id, { requireRegistered: true, boundTaskId });
+      answerBoardItemEntry(storeHome, item.id, answers);
+      return tryDeliverBoardItem(storeHome, item.id, { env, entry: runtimeEntries().boardEntry });
     },
     async deliverItem(item, replyTo) {
-      const current = readBoardItem(home, item.id);
+      const current = requireOfflineWorkspaceItem(storeHome, workspaceHome, item.id, { requireRegistered: true, boundTaskId });
       if (current.status !== "answered") throw new BoardTuiHttpError("item has not been answered yet", 409);
-      return tryDeliverBoardItem(home, item.id, {
+      return tryDeliverBoardItem(storeHome, item.id, {
         env, target: replyTo, retry: true, entry: runtimeEntries().boardEntry,
       });
     },
@@ -265,7 +275,10 @@ export function createOfflineBoardTuiSource(home: string, env: NodeJS.ProcessEnv
       const timer = setInterval(() => {
         if (closed) return;
         try {
-          handlers.onEvent("items", { hostHome: home, workspaces: [home], items: listBoardItems(home) });
+          handlers.onEvent("items", {
+            hostHome: storeHome, workspaces: [workspaceHome],
+            items: listOfflineWorkspaceItems(storeHome, workspaceHome, boundTaskId),
+          });
         } catch {
           /* ignore transient file errors */
         }
@@ -280,18 +293,20 @@ export function createOfflineBoardTuiSource(home: string, env: NodeJS.ProcessEnv
 }
 export async function resolveBoardTuiSource(options: {
   home: string;
+  storeHome?: string;
   env?: NodeJS.ProcessEnv;
   registerWorkspace?: boolean;
 }): Promise<BoardTuiDataSource> {
   const env = options.env ?? process.env;
+  const storeHome = options.storeHome ?? options.home;
   let discovery: Awaited<ReturnType<typeof discoverBoard>>;
   try {
-    const settings = resolveBoardSettings({ home: options.home, env });
-    discovery = await discoverBoard(options.home, {
+    const settings = resolveBoardSettings({ home: storeHome, env });
+    discovery = await discoverBoard(storeHome, {
       env, host: settings.host, port: settings.port, publicUrl: settings.publicUrl,
     });
   } catch {
-    return createOfflineBoardTuiSource(options.home, env);
+    return createOfflineBoardTuiSource(storeHome, env, { workspaceHome: options.home });
   }
   if (discovery.running && discovery.info) {
     const health = await postBoardJson(discovery.info, "GET", "/api/health");
@@ -306,5 +321,5 @@ export async function resolveBoardTuiSource(options: {
     }
     return createOnlineBoardTuiSource(discovery.info, { home: options.home });
   }
-  return createOfflineBoardTuiSource(options.home, env);
+  return createOfflineBoardTuiSource(storeHome, env, { workspaceHome: options.home });
 }

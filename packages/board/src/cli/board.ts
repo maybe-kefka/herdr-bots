@@ -8,8 +8,13 @@ import { readBoardHost, readBoardPort, readBoardPublicUrl } from "../config/boar
 import { resolveBoardSettings } from "../config/board-config.js";
 import { createSessionProvider } from "../runner/session-provider.js";
 import { resolveBotsPaths } from "@herdr-bots/bots/workspace";
-import { migrateBoard } from "@herdr-bots/collab/maintenance";
-import { addWorkspaceOption, workspaceHomeOpts } from "./workspace.js";
+import {
+  BoardImportBlockedError, executeBoardImport, migrateBoard, previewBoardImport, type BoardImportReport,
+} from "@herdr-bots/collab/maintenance";
+import {
+  addWorkspaceStoreOptions, requireMigratableStoreHome, resolveCliHomes, type StoreHomeFlags,
+} from "./store-home.js";
+import { workspaceHomeOpts } from "./workspace.js";
 
 function printBoardReport(report: BoardStatusReport, asJson: boolean, title?: string): void {
   if (asJson) {
@@ -38,14 +43,97 @@ function printBoardReport(report: BoardStatusReport, asJson: boolean, title?: st
   console.log("commands:   board web | board tui | board status | board stop");
 }
 
+
+function resolveMigrateTarget(options: StoreHomeFlags): string {
+  const homes = resolveCliHomes(options, process.env, { allowUnresolvedCaller: true });
+  requireMigratableStoreHome(homes.storeHome, homes.explicitStoreHome);
+  return homes.storeHome;
+}
+
+function printImportReport(report: BoardImportReport): void {
+  console.log(`${report.dryRun ? "Dry run" : "Import"}: ${report.database}`);
+  console.log(`fingerprint: ${report.fingerprint}`);
+  console.log(`blocked:     ${report.blocked ? "yes" : "no"}`);
+  console.log(`target:      ${report.target.exists ? `exists (v${report.target.version ?? "?"})` : "will be created"}`);
+  for (const source of report.sources) {
+    console.log(`source ${source.sourceId}: ${source.home} [${source.status}]`);
+    console.log(`  version: ${source.version ?? "-"} fingerprint: ${source.fingerprint}`);
+    console.log(`  counts: tasks=${source.counts.tasks ?? 0} asks=${source.counts.asks ?? 0} artifacts=${source.counts.artifacts ?? 0} files=${source.counts.task_files ?? 0}`);
+    if (source.activeTerminals.length) console.log(`  activeTerminals: ${source.activeTerminals.length}`);
+    if (source.inflightQueue.length) console.log(`  inflightQueue: ${source.inflightQueue.length}`);
+    if (source.unknownDeliveries.length) console.log(`  unknownDeliveries: ${source.unknownDeliveries.length}`);
+    if (source.taskFiles.missing.length) console.log(`  missingFiles: ${source.taskFiles.missing.length}`);
+    if (source.archived) console.log(`  archived: ${source.backupDir}`);
+  }
+  console.log(`globalInboxScopeImpact: ${report.globalInboxScopeImpact.note}`);
+  for (const row of report.globalInboxScopeImpact.workspaces) {
+    console.log(`  - ${row.path} (${row.workspaceId}) tasks=${row.tasks} asks=${row.asks} artifacts=${row.artifacts} files=${row.files}`);
+  }
+  const planned = report.planned;
+  console.log(`planned: inserted=${planned.inserted} skipped=${planned.skipped}`);
+  for (const [table, counts] of Object.entries(planned.byTable)) {
+    if (counts.insert || counts.skipped) console.log(`  ${table}: +${counts.insert} / skipped ${counts.skipped}`);
+  }
+  for (const conflict of report.conflicts) {
+    const extras = [
+      conflict.scope ? `scope=${conflict.scope.kind}:${conflict.scope.id}` : "",
+      conflict.name ? `name=${conflict.name}` : "",
+      conflict.existing ? `existing=${conflict.existing.source}:${conflict.existing.id}` : "",
+      conflict.incoming ? `incoming=${conflict.incoming.source}:${conflict.incoming.id}` : "",
+      conflict.suggestion ? `suggestion=${conflict.suggestion}` : "",
+    ].filter(Boolean).join(" ");
+    console.log(`conflict: ${conflict.kind} ${conflict.source}${conflict.id ? ` ${conflict.id}` : ""}: ${conflict.detail}${extras ? ` (${extras})` : ""}`);
+  }
+  for (const reason of report.blockedReasons) console.log(`blocked: ${reason}`);
+  if (report.executed) {
+    console.log(`Imported ${report.imported}, skipped ${report.skipped}, archived ${report.archived}, resumed ${report.resumed}`);
+    console.log(`attachments: total=${report.attachments.total} prepared=${report.attachments.prepared} reused=${report.attachments.reused}`);
+  }
+  for (const warning of report.warnings) console.warn(warning);
+}
+
 export function registerBoardCommand(program: Command): void {
-  addWorkspaceOption(program.command("migrate"))
-    .description("Explicitly upgrade legacy Board JSON or older SQLite schemas to v3 and archive verified files")
-    .option("--dry-run", "Preview the full upgrade on a private copy without writing anything")
+  addWorkspaceStoreOptions(
+    program.command("migrate"),
+    "Target host store directory for migration or import",
+  )
+    .description("Explicitly upgrade legacy Board JSON or older SQLite schemas to v3, or import other workspace Board databases")
+    .option("--dry-run", "Preview the full upgrade or import on a private copy without writing anything")
     .option("--json", "Output JSON")
     .option("--fingerprint <hash>", "Require the source fingerprint reported by --dry-run --json")
-    .action((options: { home?: string; global?: boolean; dryRun?: boolean; json?: boolean; fingerprint?: string }) => {
-      const { home } = resolveBotsPaths(workspaceHomeOpts(options));
+    .option("--manifest <file>", "JSON import manifest with sources and optional fingerprint")
+    .option("--import-from <dir>", "Import a separate workspace Board database (repeatable)",
+      (value: string, previous: string[]) => [...previous, value], [] as string[])
+    .action((options: {
+      home?: string; global?: boolean; storeHome?: string; dryRun?: boolean; json?: boolean;
+      fingerprint?: string; manifest?: string; importFrom?: string[];
+    }) => {
+      const home = resolveMigrateTarget(options);
+      const importFrom = Array.isArray(options.importFrom) ? options.importFrom : [];
+      const request = {
+        importFrom,
+        ...(options.manifest !== undefined ? { manifest: options.manifest } : {}),
+        ...(options.fingerprint !== undefined ? { fingerprint: options.fingerprint } : {}),
+      };
+      if (importFrom.length > 0 || options.manifest !== undefined) {
+        let report: BoardImportReport;
+        if (options.dryRun) report = previewBoardImport(home, request);
+        else {
+          try { report = executeBoardImport(home, request); }
+          catch (error) {
+            if (error instanceof BoardImportBlockedError && options.json) {
+              console.log(JSON.stringify(error.report, null, 2));
+              console.error(`board: ${error.message}`);
+              process.exitCode = 1;
+              return;
+            }
+            throw error;
+          }
+        }
+        if (options.json) console.log(JSON.stringify(report, null, 2));
+        else printImportReport(report);
+        return;
+      }
       const report = migrateBoard(home, Boolean(options.dryRun), { fingerprint: options.fingerprint });
       if (options.json) console.log(JSON.stringify(report, null, 2));
       else {

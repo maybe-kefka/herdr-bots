@@ -58,7 +58,7 @@ export function itemToAskRow(item: BoardItem, meta: AskMeta = {}): AskRow {
   };
 }
 
-export function askRowToItem(raw: Record<string, unknown>): BoardItem | null {
+export function askRowToItem(raw: Record<string, unknown>, resolvedHome?: string | null): BoardItem | null {
   try {
     const kind = raw.scope_kind;
     const scopeId = raw.scope_id;
@@ -68,6 +68,7 @@ export function askRowToItem(raw: Record<string, unknown>): BoardItem | null {
     const answers = raw.answers === null || raw.answers === undefined ? undefined : parseJson(String(raw.answers), "ask answers");
     const item = {
       ...data,
+      ...(resolvedHome && resolvedHome.trim() ? { home: resolvedHome } : {}),
       id: String(raw.id),
       assetScope: scopeOf(kind, scopeId),
       ...(kind === "task" ? { taskId: scopeId } : {}),
@@ -134,7 +135,7 @@ function artifactSourceTypeOf(value: unknown): BoardArtifactMetadata["sourceType
   return null;
 }
 
-export function artifactRowToArtifact(raw: Record<string, unknown>): BoardArtifact | null {
+export function artifactRowToArtifact(raw: Record<string, unknown>, resolvedHome?: string | null): BoardArtifact | null {
   const kind = raw.scope_kind;
   const scopeId = raw.scope_id;
   if ((kind !== "workspace" && kind !== "task") || typeof scopeId !== "string") return null;
@@ -152,7 +153,7 @@ export function artifactRowToArtifact(raw: Record<string, unknown>): BoardArtifa
     source: String(raw.source),
     entry: raw.entry === null || raw.entry === undefined ? null : String(raw.entry),
     readToken: raw.read_token === null || raw.read_token === undefined ? null : String(raw.read_token),
-    home: String(raw.home),
+    home: resolvedHome && resolvedHome.trim() ? resolvedHome : String(raw.home),
     createdAt: String(raw.created_at),
     updatedAt: String(raw.updated_at),
   };

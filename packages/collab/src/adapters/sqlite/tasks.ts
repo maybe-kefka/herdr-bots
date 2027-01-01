@@ -1,12 +1,11 @@
-import { chmodSync, existsSync, mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, mkdirSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import type { DatabaseSync } from "node:sqlite";
 import { boardTaskDir, boardTaskFile, boardTaskFilesDir } from "../paths.js";
 import { currentTaskOwner, isTaskId, TaskValidationError, type TaskRecord } from "@herdr-bots/protocol/tasks";
 import { validateTaskRecord } from "@herdr-bots/protocol/task-validation";
-import { boardTransaction, tryBoardTransaction, withDatabase } from "./connection.js";
+import { boardTransaction, tryBoardTransaction, withDatabase, withReadableDatabase } from "./connection.js";
 import { withTaskPreview, TaskPreviewBusyError, type PreviewReader } from "./preview.js";
 import { commitWithContextDetach } from "./context.js";
 import { TaskStoreError } from "../../model/errors.js";
@@ -27,13 +26,11 @@ export function ensureTaskDir(home: string, id: string): string {
   return dir;
 }
 
-function initialized(home: string): boolean {
-  return existsSync(join(home, ".herdr-bots"));
-}
-
 export function readTaskOrNull(home: string, id: string, preview?: PreviewReader): TaskRecord | null {
   if (!isTaskId(id)) return null;
-  const raw = preview ? preview.task(id) : (initialized(home) ? withDatabase(home, db => selectTaskRaw(db, id)) : null);
+  const raw = preview
+    ? preview.task(id)
+    : withReadableDatabase<unknown>(home, () => null, db => selectTaskRaw(db, id));
   const task = raw === null || raw === undefined ? null : validateTaskRecord(raw);
   return preview && task?.id !== id ? null : task;
 }
@@ -61,9 +58,9 @@ export function readTask(home: string, id: string): TaskRecord {
 }
 
 export function listTasks(home: string): TaskRecord[] {
-  if (!initialized(home)) return [];
   const tasks: TaskRecord[] = [];
-  for (const raw of withDatabase(home, db => listTaskRaw(db))) {
+  const raws = withReadableDatabase<unknown[]>(home, () => [], db => listTaskRaw(db));
+  for (const raw of raws) {
     try { tasks.push(validateTaskRecord(raw)); }
     catch (error) {
       if (!(error instanceof TaskValidationError)) throw error;

@@ -8,6 +8,7 @@ import { isPidAlive, readJsonFile } from "../io.js";
 import { scanLegacy } from "../migrations/import-json.js";
 import { archiveLegacy } from "../migrations/verify.js";
 import { schema, SCHEMA_VERSION } from "./schema.js";
+import { TaskPreviewBusyError, withStableSnapshotFile } from "./snapshot.js";
 import { ensureHostWorkspace } from "./workspaces-store.js";
 
 // Only synchronous nested calls share a handle. Closing at the outer boundary also
@@ -158,6 +159,50 @@ export function withDatabase<T>(home: string, run: (db: DatabaseSync) => T): T {
   } finally {
     active.delete(database);
     db.close();
+  }
+}
+
+// Explicit read path: missing stores yield the caller's empty value without creating
+// directories, database files or sidecars. Legacy or wrong-version stores still fail
+// with the migration hint and never mutate the source bytes.
+export function withReadableDatabase<T>(
+  home: string, fallback: () => T, run: (db: DatabaseSync) => T,
+): T {
+  const { database } = boardPaths(home);
+  const current = active.get(database);
+  if (current) return run(current);
+  const deadline = performance.now() + BUSY_TIMEOUT_MS;
+  let wait = WAL_RETRY_MS;
+  for (;;) {
+    try {
+      if (!existsSync(database)) {
+        if (hasLegacySource(home)) {
+          throw migrationError("Legacy Board JSON files require an explicit migration before opening this workspace.");
+        }
+        return fallback();
+      }
+      const version = readDatabaseVersion(database);
+      if (version !== SCHEMA_VERSION) {
+        throw migrationError(`Unsupported Board database version ${String(version)}; this Board requires SQLite schema v${SCHEMA_VERSION}.`);
+      }
+      return withStableSnapshotFile(database, false, source => {
+        const db = new DatabaseSync(source, { readOnly: true });
+        try {
+          db.exec(`PRAGMA busy_timeout=${BUSY_TIMEOUT_MS}; PRAGMA foreign_keys=ON`);
+          const actual = db.prepare("PRAGMA user_version").get()?.user_version;
+          if (actual !== SCHEMA_VERSION) {
+            throw migrationError(`Unsupported Board database version ${String(actual)}; this Board requires SQLite schema v${SCHEMA_VERSION}.`);
+          }
+          return run(db);
+        } finally { db.close(); }
+      });
+    } catch (error) {
+      const busy = error instanceof TaskPreviewBusyError
+        || (isRecord(error) && (error.errcode === SQLITE_BUSY || error.errcode === SQLITE_BUSY_RECOVERY));
+      if (!busy || performance.now() >= deadline) throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Math.min(wait, 25));
+      wait = Math.min(wait * 2, 25);
+    }
   }
 }
 

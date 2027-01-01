@@ -14,8 +14,8 @@ import { commandRequest } from "../client/command-board.js";
 import { tokenUrlFor } from "../client/discovery.js";
 import { taskActorInputFromEnv } from "../workspace/agent-env.js";
 import { parseJsonc } from "@herdr-bots/bots/workspace";
-import { addWorkspaceOption } from "./workspace.js";
-import { resolveCliTaskScope } from "./task-scope.js";
+import { addWorkspaceStoreOptions } from "./store-home.js";
+import { requireRegisteredScopeWorkspace, resolveCliTaskScope } from "./task-scope.js";
 
 interface AskSpec {
   title?: string;
@@ -77,7 +77,7 @@ function readSpec(raw: string, cwd: string): { spec: AskSpec } {
 }
 
 export function registerAskCommand(program: Command, bridge: BoardBridge = boardBridge): void {
-  addWorkspaceOption(program
+  addWorkspaceStoreOptions(program
     .command("ask")
     .description("Create a question or form and print its URL when the board is running"))
     .option("--no-board", "Skip board discovery and connection")
@@ -128,9 +128,8 @@ Examples:
         ...((opts.artifact as string[] | undefined) ?? []),
       ];
 
-      const { enabled, info: boardInfo, taskId, home } = await resolveCliTaskScope({
-        opts, bridge, boardEnabled: opts.board,
-      });
+      const resolved = await resolveCliTaskScope({ opts, bridge, boardEnabled: opts.board, write: true });
+      const { enabled, info: boardInfo, taskId, callerHome, storeHome, workspaceId } = resolved;
       const input = { title, summary, scope, replyTo, fields, files, artifacts: artifactIds };
       let item: BoardItem;
       let task: TaskRecord | undefined;
@@ -139,7 +138,7 @@ Examples:
           method: "POST", label: "ask",
           path: taskId ? `/api/tasks/${encodeURIComponent(taskId)}/asks` : "/api/items",
           body: taskId ? { ...input, actor: taskActorInputFromEnv(process.env) } : {
-            ...input, home, bot: process.env.BOTS_CURRENT_BOT, team: process.env.BOTS_CURRENT_TEAM,
+            ...input, home: callerHome, bot: process.env.BOTS_CURRENT_BOT, team: process.env.BOTS_CURRENT_TEAM,
             role: process.env.BOTS_CURRENT_ROLE, runId: process.env.BOTS_TEAM_RUN_ID,
           },
         });
@@ -149,13 +148,14 @@ Examples:
         item = data.item;
         if (taskId) task = taskResponse(data.task, taskId);
       } else if (taskId) {
-        const actor = taskActorFromEnv(readTask(home, taskId), taskActorInputFromEnv(process.env));
+        const actor = taskActorFromEnv(readTask(storeHome, taskId), taskActorInputFromEnv(process.env));
         ({ item, task } = createTaskAskEntry(
-          { home, env: process.env, source: "cli" },
+          { home: storeHome, env: process.env, source: "cli" },
           { ...input, taskId, actor },
         ));
       } else {
-        item = createBoardItem({ ...input, home, cwd, env: process.env });
+        requireRegisteredScopeWorkspace(resolved);
+        item = createBoardItem({ ...input, home: storeHome, workspaceId, cwd, env: process.env });
       }
       const boardRunning = Boolean(boardInfo);
       const url = boardInfo ? tokenUrlFor(boardInfo, item.id) : null;

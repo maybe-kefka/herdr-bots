@@ -5,9 +5,10 @@ import { isTaskId } from "@herdr-bots/protocol/tasks";
 import type { AssetScope } from "@herdr-bots/protocol/asset-scope";
 import type { BoardField, BoardItem } from "@herdr-bots/protocol/types";
 import { boardItemFile, canonicalizeFiles } from "../../adapters/paths.js";
-import { listStoredItems, readStoredItem, readTaskWorkspaceId, readWorkspaceLocation, storeItem } from "../../adapters/sqlite/assets.js";
-import { readTaskOrNull } from "../../adapters/storage.js";
-import { workspaceIdFor } from "../../adapters/workspace-identity.js";
+import {
+  listStoredItems, readStoredItem, readTaskWorkspaceLocation, readWorkspaceLocation, storeItem,
+} from "../../adapters/sqlite/assets.js";
+import { canonicalWorkspacePath, workspaceIdFor } from "../../adapters/workspace-identity.js";
 import { TaskStoreError } from "../../model/errors.js";
 import { ARTIFACT_ID_PATTERN, readArtifactOrNull } from "../artifacts/artifacts.js";
 
@@ -34,15 +35,30 @@ export function createBoardItem(options: {
     throw new Error(`Invalid task id "${String(options.taskId)}"`);
   }
   const taskId = options.taskId ?? null;
-  if (taskId && !readTaskOrNull(home, taskId)) throw new TaskStoreError(`Task not found: ${taskId}`, 404, "not_found");
-  const workspaceId = options.workspaceId ?? workspaceIdFor(home);
-  if (!taskId && workspaceId !== workspaceIdFor(home) && !readWorkspaceLocation(home, workspaceId)) {
-    throw new TaskStoreError(`Workspace not found: ${workspaceId}`, 404, "not_found");
+  const defaultWorkspaceId = workspaceIdFor(home);
+  let assetScope: AssetScope;
+  let owningHome: string;
+  let taskWorkspaceId: string | null = null;
+  if (taskId) {
+    const location = readTaskWorkspaceLocation(home, taskId);
+    if (!location) throw new TaskStoreError(`Task not found: ${taskId}`, 404, "not_found");
+    assetScope = { kind: "task", taskId };
+    taskWorkspaceId = location.id;
+    owningHome = location.canonicalPath;
+  } else {
+    const workspaceId = options.workspaceId ?? defaultWorkspaceId;
+    if (workspaceId === defaultWorkspaceId) {
+      owningHome = canonicalWorkspacePath(home);
+    } else {
+      const location = readWorkspaceLocation(home, workspaceId);
+      if (!location) throw new TaskStoreError(`Workspace not found: ${workspaceId}`, 404, "not_found");
+      if (!location.registered) {
+        throw new TaskStoreError(`Workspace is not registered: ${workspaceId}`, 403, "workspace_not_registered");
+      }
+      owningHome = location.canonicalPath;
+    }
+    assetScope = { kind: "workspace", workspaceId };
   }
-  const assetScope: AssetScope = taskId
-    ? { kind: "task", taskId }
-    : { kind: "workspace", workspaceId };
-  const taskWorkspaceId = taskId ? readTaskWorkspaceId(home, taskId) : null;
   const fields = validateFields(options.fields ?? []);
   const files = canonicalizeFiles(options.files ?? [], options.cwd ?? process.cwd());
   const artifacts = normalizeArtifactRefs(home, options.artifacts, assetScope, taskWorkspaceId);
@@ -52,7 +68,7 @@ export function createBoardItem(options: {
   const replyTo = options.replyTo?.trim() || null;
   const item: BoardItem = {
     id,
-    home,
+    home: owningHome,
     title,
     summary: options.summary ?? "",
     scope: options.scope?.trim() || null,

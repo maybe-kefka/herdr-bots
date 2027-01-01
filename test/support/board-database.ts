@@ -20,10 +20,16 @@ export function createLegacyDatabase(
 }
 
 // Open a separate test connection for v3 fixtures, fault injection and schema assertions.
-export function withBoardDatabase(home: string, inspect: (db: DatabaseSync) => void): void {
+// migrate defaults to true; import fixtures pass migrate:false to keep corrupt or legacy
+// source databases intact for their blocking assertions.
+export function withBoardDatabase<T>(
+  home: string, inspect: (db: DatabaseSync) => T, options: { foreignKeys?: boolean; migrate?: boolean } = {},
+): T {
   const { database } = boardPaths(home);
-  if (!existsSync(database)) migrateBoard(home);
+  if (options.migrate !== false && !existsSync(database)) migrateBoard(home);
   const db = new DatabaseSync(database);
-  try { inspect(db); }
-  finally { db.close(); }
+  try {
+    if (options.foreignKeys === false) db.exec("PRAGMA foreign_keys=OFF");
+    return inspect(db);
+  } finally { db.close(); }
 }

@@ -2,11 +2,10 @@ import type { Command } from "commander";
 import type { BotMode, LaunchOverrides } from "@herdr-bots/bots/types";
 import { buildLaunchPlan } from "../runner/plan.js";
 import { executeLaunchPlan } from "../runner/exec.js";
-import { addWorkspaceOption, workspaceHomeOpts } from "./workspace.js";
+import { addWorkspaceStoreOptions, requireExistingStoreHome, resolveCliHomes, type StoreHomeFlags } from "./store-home.js";
+import { workspaceHomeOpts } from "./workspace.js";
 
-interface LaunchFlags extends LaunchOverrides {
-  home?: string;
-  global?: boolean;
+interface LaunchFlags extends LaunchOverrides, StoreHomeFlags {
   taskId?: string;
   cwd?: string;
   mode?: BotMode;
@@ -32,7 +31,7 @@ export function registerLaunchCommand(command: Command, kind: "bot" | "team" | "
     .option("--provider <name>", "Override the provider")
     .option("--model <id>", "Override the model")
     .option("--thinking <level>", "Override the thinking level");
-  addWorkspaceOption(command)
+  addWorkspaceStoreOptions(command)
     .option("--task-id <id>", "Select a task for this launch")
     .option("--cwd <dir>", "Working directory for the new session")
     .option("--mode <mode>", "Request ro or rw permissions")
@@ -46,6 +45,8 @@ export function registerLaunchCommand(command: Command, kind: "bot" | "team" | "
     .option("--preview", "Print the launch plan without starting a terminal")
     .option("--json", "Output JSON")
     .action(async (target: string, flags: LaunchFlags) => {
+      const homes = resolveCliHomes(flags);
+      requireExistingStoreHome(homes);
       const team = kind === "team" || flags.team;
       const { cwd, mode, launch, cli, provider, model, thinking, repo, name, scope, brief, task, taskId } = flags;
       const plan = await buildLaunchPlan(team ? "" : target, {
@@ -54,6 +55,7 @@ export function registerLaunchCommand(command: Command, kind: "bot" | "team" | "
         repo: repo === false ? null : repo, noRepo: repo === false,
         cwd, mode, launch, cli, provider, model, thinking, name, scope, brief, task, taskId,
         bg: flags.bg, asyncDelivery: flags.async,
+        ...(homes.explicitStoreHome ? { storeHome: homes.explicitStoreHome } : {}),
       });
       if (kind !== "quick" && !plan.taskId) throw new Error("Run board task use <id> or pass --task-id <id>.");
       if (flags.preview) {

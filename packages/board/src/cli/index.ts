@@ -24,7 +24,7 @@ export function createBoardProgram(): Command {
   // explicit parent options when Commander dispatches to a nested command.
   program.hook("preAction", (_, command) => {
     for (let parent = command.parent; parent; parent = parent.parent) {
-      for (const key of ["home", "global", "json"]) {
+      for (const key of ["home", "global", "storeHome", "json"]) {
         if (parent.getOptionValueSource(key) === "cli" && command.getOptionValueSource(key) !== "cli") {
           command.setOptionValueWithSource(key, parent.getOptionValue(key), "cli");
         }

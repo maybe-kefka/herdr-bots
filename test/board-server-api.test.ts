@@ -7,6 +7,7 @@ import { parseFieldSpec } from "@herdr-bots/protocol/fields";
 import { BOARD_PREVIEW_LIMIT } from "@herdr-bots/protocol";
 import { readBoardServerInfo } from "@herdr-bots/board/client/discovery";
 import { createBoardItem, readBoardItem } from "@herdr-bots/collab/asks";
+import { createCollaboration } from "@herdr-bots/collab/scoped";
 import { stopBoard } from "@herdr-bots/board/lifecycle";
 import { installFakeHc } from "./support/fake-hc.mjs";
 import {
@@ -106,8 +107,11 @@ test("multi-workspace cards persist per workspace and file previews enforce the 
     home, title: "Home item", files: [allowedFile, hugeFile], env: cleanEnv(),
     fields: [parseFieldSpec("note:text:Note:required"), parseFieldSpec("pick:select:Pick:a,b:required"), parseFieldSpec("ok:boolean:OK:required")],
   });
-  const itemB = createBoardItem({ home: second, title: "Second item", files: [symlinkFile], env: cleanEnv() });
-  assert.equal(readBoardItem(second, itemB.id).title, "Second item");
+  const secondWorkspaceId = createCollaboration({ home: second }).workspace().scope.workspaceId;
+  const itemB = createBoardItem({
+    home, workspaceId: secondWorkspaceId, title: "Second item", files: [symlinkFile], env: cleanEnv(),
+  });
+  assert.equal(readBoardItem(home, itemB.id).title, "Second item");
 
   const items = await request(info, "/api/items").then(response => response.json());
   assert.deepEqual(items.workspaces.sort(), [home, second].sort());

@@ -7,6 +7,7 @@ import {
   readStoredItem, readTaskWorkspaceId, readWorkspaceLocation,
 } from "../../adapters/sqlite/assets.js";
 import { readTaskOrNull } from "../../adapters/storage.js";
+import { workspaceIdFor } from "../../adapters/workspace-identity.js";
 import { ArtifactError, TaskStoreError } from "../../model/errors.js";
 import { addArtifact, compareArtifactOrder, readArtifact, removeArtifact } from "../artifacts/artifacts.js";
 import { answerStoredAsk } from "../asks/answers.js";
@@ -64,6 +65,8 @@ function askInput(input: AskCreateInput, home: string, env?: NodeJS.ProcessEnv) 
 
 function workspaceArtifacts(home: string, workspaceId: string): ScopedArtifacts {
   const scope: AssetScope = { kind: "workspace", workspaceId };
+  const readable = (): boolean => Boolean(readWorkspaceLocation(home, workspaceId))
+    || workspaceId === workspaceIdFor(home);
   const scoped = (id: string): BoardArtifact => {
     requireWorkspace(home, workspaceId);
     const artifact = readArtifact(home, id);
@@ -72,12 +75,11 @@ function workspaceArtifacts(home: string, workspaceId: string): ScopedArtifacts 
   };
   return {
     add(input: ArtifactAddInput) {
-      const location = requireWorkspace(home, workspaceId);
-      return addArtifact({ ...input, home, assetScope: scope, artifactHome: location.canonicalPath });
+      return addArtifact({ ...input, home, assetScope: scope });
     },
     read: scoped,
     list() {
-      requireWorkspace(home, workspaceId);
+      if (!readable()) throw new ArtifactError(`Workspace not found: ${workspaceId}`, 404, "not_found");
       return listStoredArtifactsForScope(home, scope).sort(compareArtifactOrder);
     },
     remove(id: string) {
@@ -103,7 +105,6 @@ function workspaceAsks(home: string, workspaceId: string, env?: NodeJS.ProcessEn
   };
   return {
     create(input: AskCreateInput) {
-      requireWorkspace(home, workspaceId);
       return createBoardItem({ ...askInput(input, home, env), workspaceId });
     },
     answer(id: string, rawAnswers: unknown, options: AskAnswerOptions = {}): AskAnswerOutcome {
@@ -153,7 +154,7 @@ function taskArtifacts(home: string, taskId: string, binding: TaskCapabilityBind
     add(input: ArtifactAddInput) {
       const task = requireTask(home, taskId);
       binding.hooks.authorizeArtifacts(task, binding.actor);
-      return addArtifact({ ...input, home, assetScope: scope, artifactHome: task.workspace });
+      return addArtifact({ ...input, home, assetScope: scope });
     },
     read: scoped,
     list() {

@@ -1,5 +1,7 @@
 import type { Command } from "commander";
-import { artifactToView } from "@herdr-bots/collab/artifacts";
+import { existsSync } from "node:fs";
+import { artifactToView, listArtifacts } from "@herdr-bots/collab/artifacts";
+import { boardPaths } from "@herdr-bots/collab/paths";
 import { createCollaboration } from "@herdr-bots/collab/scoped";
 import { readTask } from "@herdr-bots/collab/storage";
 import { taskActorFromEnv } from "@herdr-bots/collab/task-service";
@@ -10,13 +12,13 @@ import { boardBridge, type BoardBridge } from "../client/board-client.js";
 import { tokenUrlFor } from "../client/discovery.js";
 import { commandRequest } from "../client/command-board.js";
 import { taskActorInputFromEnv } from "../workspace/agent-env.js";
-import { resolveCliTaskScope, type ResolvedCliTaskScope } from "./task-scope.js";
-import { addWorkspaceOption } from "./workspace.js";
+import { requireRegisteredScopeWorkspace, resolveCliTaskScope, type ResolvedCliTaskScope } from "./task-scope.js";
+import { addWorkspaceStoreOptions } from "./store-home.js";
 
 function offlineScopedArtifacts(scope: ResolvedCliTaskScope) {
-  const collab = createCollaboration({ home: scope.home, env: process.env });
-  if (!scope.taskId) return { workspace: collab.workspace().artifacts, task: null };
-  const task = readTask(scope.home, scope.taskId);
+  const collab = createCollaboration({ home: scope.storeHome, env: process.env });
+  if (!scope.taskId) return { workspace: collab.workspace(scope.workspaceId).artifacts, task: null };
+  const task = readTask(scope.storeHome, scope.taskId);
   const actor = taskActorFromEnv(task, taskActorInputFromEnv(process.env));
   return { workspace: null, task: collab.task(scope.taskId, actor) };
 }
@@ -37,16 +39,16 @@ function parseLinkResponse(data: Record<string, unknown>, taskId: string, artifa
 }
 
 export function registerArtifactCommand(program: Command, bridge: BoardBridge = boardBridge): void {
-  const artifact = program
+  const artifact = addWorkspaceStoreOptions(program
     .command("artifact")
     .option("--no-board", "Skip board discovery and connection")
-    .description("Register local files, directories or external URLs as board artifacts and preview them in an opaque-origin sandbox");
+    .description("Register local files, directories or external URLs as board artifacts and preview them in an opaque-origin sandbox"));
 
-  function resolveScope(opts: Record<string, unknown>) {
-    return resolveCliTaskScope({ opts, bridge, boardEnabled: artifact.opts().board });
+  function resolveScope(opts: Record<string, unknown>, write = false) {
+    return resolveCliTaskScope({ opts, bridge, boardEnabled: artifact.opts().board, write });
   }
 
-  addWorkspaceOption(artifact.command("add <path-or-url>")
+  addWorkspaceStoreOptions(artifact.command("add <path-or-url>")
     .description("Register or update a workspace or task artifact (local file/directory or http/https URL)")
     .option("--name <slug>", "Idempotency key and readable name (^[a-z0-9][a-z0-9_-]{0,63}$)")
     .option("--title <text>", "Display title")
@@ -57,7 +59,7 @@ export function registerArtifactCommand(program: Command, bridge: BoardBridge = 
     .option("--json", "Output JSON", false))
     .action(async (target: string, opts: Record<string, unknown>) => {
       const cwd = process.cwd();
-      const scope = await resolveScope(opts);
+      const scope = await resolveScope(opts, true);
       const input = {
         target,
         name: typeof opts.name === "string" ? opts.name : undefined,
@@ -66,14 +68,14 @@ export function registerArtifactCommand(program: Command, bridge: BoardBridge = 
         entry: typeof opts.entry === "string" ? opts.entry : undefined,
         cwd,
       };
-      const { enabled, info, taskId, home } = scope;
+      const { enabled, info, taskId, callerHome } = scope;
       let view: BoardArtifactView;
       let created: boolean;
       if (info) {
         const data = await commandRequest(bridge, info, {
           method: "POST", path: "/api/artifacts", label: "artifact add",
           body: {
-            ...input, home,
+            ...input, home: callerHome,
             ...(taskId ? { taskId, actor: taskActorInputFromEnv(process.env) } : {}),
           },
         });
@@ -83,6 +85,7 @@ export function registerArtifactCommand(program: Command, bridge: BoardBridge = 
         view = data.artifact;
         created = data.created;
       } else {
+        if (!taskId) requireRegisteredScopeWorkspace(scope);
         const capabilities = offlineScopedArtifacts(scope);
         const result = capabilities.task
           ? capabilities.task.artifacts.add(input)
@@ -111,10 +114,10 @@ export function registerArtifactCommand(program: Command, bridge: BoardBridge = 
       console.log(`sandboxUrl: ${payload.sandboxUrl}`);
       console.log(`boardRunning: ${payload.boardRunning}`);
       console.log(`url: ${payload.url ?? (enabled ? "(board not running; start it with: board)" : "(board disabled)")}`);
-      console.log(`home: ${home}`);
+      console.log(`home: ${callerHome}`);
     });
 
-  addWorkspaceOption(artifact.command("ls")
+  addWorkspaceStoreOptions(artifact.command("ls")
     .description("List scoped artifacts ordered by updatedAt descending")
     .option("--scope <slug>", "Filter by scope label")
     .option("--task-id <id>", "List artifacts of the selected task")
@@ -123,10 +126,10 @@ export function registerArtifactCommand(program: Command, bridge: BoardBridge = 
     .action(async (opts: Record<string, unknown>) => {
       const scopeFilter = typeof opts.scope === "string" && opts.scope.trim() ? opts.scope.trim() : null;
       const scope = await resolveScope(opts);
-      const { info, taskId, home } = scope;
+      const { info, taskId, callerHome, storeHome, workspaceId } = scope;
       let artifacts: BoardArtifactView[];
       if (info) {
-        const query = new URLSearchParams({ home });
+        const query = new URLSearchParams({ home: callerHome });
         if (taskId) query.set("taskId", taskId);
         const data = await commandRequest(bridge, info, {
           method: "GET", path: `/api/artifacts?${query}`, label: "artifact ls",
@@ -134,11 +137,22 @@ export function registerArtifactCommand(program: Command, bridge: BoardBridge = 
         if (!Array.isArray(data.artifacts) || !data.artifacts.every(isArtifactView)) {
           throw new Error("Invalid Board artifacts response");
         }
-        artifacts = data.artifacts;
+        artifacts = data.artifacts.filter(view => taskId
+          ? view.assetScope.kind === "task" && view.assetScope.taskId === taskId
+          : view.assetScope.kind === "workspace" && view.assetScope.workspaceId === workspaceId);
+      } else if (!taskId) {
+        // Schema read probe: legacy or unsupported stores must fail before listing.
+        listArtifacts(storeHome);
+        if (!existsSync(boardPaths(storeHome).database)) {
+          artifacts = [];
+        } else {
+          requireRegisteredScopeWorkspace(scope);
+          const capabilities = offlineScopedArtifacts(scope);
+          artifacts = (capabilities.workspace?.list() ?? []).map(artifactToView);
+        }
       } else {
         const capabilities = offlineScopedArtifacts(scope);
-        artifacts = (capabilities.task ? capabilities.task.artifacts.list() : capabilities.workspace.list())
-          .map(artifactToView);
+        artifacts = (capabilities.task?.artifacts.list() ?? []).map(artifactToView);
       }
       const views = artifacts.filter(item => !scopeFilter || item.scope === scopeFilter);
       if (opts.json) {
@@ -156,20 +170,20 @@ export function registerArtifactCommand(program: Command, bridge: BoardBridge = 
       }
     });
 
-  addWorkspaceOption(artifact.command("rm <id>")
+  addWorkspaceStoreOptions(artifact.command("rm <id>")
     .description("Remove artifact metadata only; source files and directories are kept")
     .option("--task-id <id>", "Remove an artifact in the selected task scope")
     .option("--no-task", "Remove a workspace artifact independent of the resident Owner's selection")
     .option("--json", "Output JSON", false))
     .action(async (id: string, opts: Record<string, unknown>) => {
-      const scope = await resolveScope(opts);
-      const { info, taskId, home } = scope;
+      const scope = await resolveScope(opts, true);
+      const { info, taskId, callerHome } = scope;
       let removed: { id: string; source: string };
       if (info) {
         const result = await commandRequest(bridge, info, {
           method: "POST", path: "/api/artifacts/remove", label: "artifact rm",
           body: {
-            home, id,
+            home: callerHome, id,
             ...(taskId ? { taskId, actor: taskActorInputFromEnv(process.env) } : { noTask: true }),
           },
         });
@@ -178,12 +192,13 @@ export function registerArtifactCommand(program: Command, bridge: BoardBridge = 
         }
         removed = { id: result.id, source: result.source };
       } else {
+        if (!taskId) requireRegisteredScopeWorkspace(scope);
         const capabilities = offlineScopedArtifacts(scope);
         const artifact = capabilities.task ? capabilities.task.artifacts.remove(id) : capabilities.workspace.remove(id);
         removed = { id: artifact.id, source: artifact.source };
       }
       if (removed.id !== id) throw new Error("Verify artifact removal before retrying.");
-      const payload = { id, home, removed: true, source: removed.source, boardRunning: Boolean(info), ...(taskId ? { taskId } : {}) };
+      const payload = { id, home: callerHome, removed: true, source: removed.source, boardRunning: Boolean(info), ...(taskId ? { taskId } : {}) };
       if (opts.json) {
         console.log(JSON.stringify(payload, null, 2));
         return;
@@ -192,14 +207,14 @@ export function registerArtifactCommand(program: Command, bridge: BoardBridge = 
     });
 
   function registerLinkCommand(action: "link" | "unlink"): void {
-    addWorkspaceOption(artifact.command(`${action} <id>`)
+    addWorkspaceStoreOptions(artifact.command(`${action} <id>`)
       .description(`${action === "link" ? "Link a visible artifact" : "Unlink an artifact"} on the selected task`)
       .option("--task-id <id>", "Override the task from board task use or the per-task Owner or Worker binding")
       .option("--no-task", "Require an explicit task instead of a workspace scope")
       .option("--json", "Output JSON", false))
       .action(async (id: string, opts: Record<string, unknown>) => {
-        const scope = await resolveScope(opts);
-        const { info, taskId, home } = scope;
+        const scope = await resolveScope(opts, true);
+        const { info, taskId, storeHome } = scope;
         if (!taskId) throw new Error("Missing task id. Run board task use <id> or pass --task-id <id>.");
         const linked = action === "link";
         let result: { taskId: string; artifactId: string; assetScope: AssetScope; linked: boolean; task: unknown };
@@ -223,7 +238,7 @@ export function registerArtifactCommand(program: Command, bridge: BoardBridge = 
           const artifact = linked ? capabilities.task.artifacts.link(id) : capabilities.task.artifacts.unlink(id);
           result = {
             taskId, artifactId: artifact.id, assetScope: artifact.assetScope, linked,
-            task: readTask(home, taskId),
+            task: readTask(storeHome, taskId),
           };
         }
         if (opts.json) {

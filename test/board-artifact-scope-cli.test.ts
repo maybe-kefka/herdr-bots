@@ -67,13 +67,13 @@ test("artifact add/ls/rm and link/unlink resolve task scope online with 409 refe
   });
   const env = (extra: Record<string, string> = {}) => ({ ...baseEnv, BOTS_BOARD_PORT: String(info.port), ...extra });
 
-  const workspaceArtifact = await json(["artifact", "add", file, "--name", "shared"], env());
+  const workspaceArtifact = await json(["artifact", "add", file, "--name", "shared", "--scope", "review"], env());
   assert.match(workspaceArtifact.id, /^art-/);
   assert.equal(workspaceArtifact.name, "shared");
   assert.equal(workspaceArtifact.assetScope.kind, "workspace");
   assert.match(workspaceArtifact.assetScope.workspaceId, /^ws-/);
   const taskArtifact = await json(
-    ["artifact", "add", secondFile, "--name", "shared", "--task-id", taskA.id],
+    ["artifact", "add", secondFile, "--name", "shared", "--scope", "review", "--task-id", taskA.id],
     env({ HC_TERMINAL_ID: "t1000", BOTS_CURRENT_BOT: "router" }),
   );
   assert.notEqual(taskArtifact.id, workspaceArtifact.id, "same name in another scope gets a separate id");
@@ -93,6 +93,12 @@ test("artifact add/ls/rm and link/unlink resolve task scope online with 409 refe
   assert.deepEqual(workspaceList.map((view: { id: string }) => view.id), [workspaceArtifact.id]);
   assert.equal(workspaceList[0].assetScope.kind, "workspace");
   assert.ok(!workspaceList.some((view: { id: string }) => view.id === taskArtifact.id));
+  const workspaceScoped = await json(["artifact", "ls", "--no-task", "--scope", "review"], env());
+  assert.deepEqual(workspaceScoped.map((view: { id: string }) => view.id), [workspaceArtifact.id]);
+  assert.deepEqual(await json(["artifact", "ls", "--no-task", "--scope", "other"], env()), []);
+  const taskScoped = await json(["artifact", "ls", "--task-id", taskA.id, "--scope", "review"], env());
+  assert.deepEqual(taskScoped.map((view: { id: string }) => view.id), [taskArtifact.id]);
+  assert.deepEqual(await json(["artifact", "ls", "--task-id", taskA.id, "--scope", "other"], env()), []);
 
   const conflict = await runCli(
     ["artifact", "add", file, "--name", "conflict", "--task-id", taskA.id, "--no-task", "--home", home, "--json"],
@@ -250,8 +256,15 @@ test("artifact add/ls/rm and link/unlink resolve task scope online with 409 refe
   await controller.stop();
   const offlineTaskList = await json(["artifact", "ls", "--task-id", taskA.id], env());
   assert.deepEqual(offlineTaskList.map((view: { id: string }) => view.id), [taskArtifact.id]);
+  const offlineTaskScoped = await json(["artifact", "ls", "--task-id", taskA.id, "--scope", "review"], env());
+  assert.deepEqual(offlineTaskScoped.map((view: { id: string }) => view.id), [taskArtifact.id]);
+  assert.deepEqual(await json(["artifact", "ls", "--task-id", taskA.id, "--scope", "other"], env()), []);
   const offlineWorkspace = await json(["artifact", "ls", "--no-task"], env());
-  assert.ok(offlineWorkspace.some((view: { id: string }) => view.id === workspaceArtifact.id));
+  assert.deepEqual(offlineWorkspace.map((view: { id: string }) => view.id), [workspaceArtifact.id]);
+  assert.equal(offlineWorkspace[0].assetScope.kind, "workspace");
+  const offlineWorkspaceScoped = await json(["artifact", "ls", "--no-task", "--scope", "review"], env());
+  assert.deepEqual(offlineWorkspaceScoped.map((view: { id: string }) => view.id), [workspaceArtifact.id]);
+  assert.deepEqual(await json(["artifact", "ls", "--no-task", "--scope", "other"], env()), []);
   const offlineAdd = await json(["artifact", "add", file, "--name", "offline-task", "--task-id", taskA.id], env());
   assert.deepEqual(offlineAdd.assetScope, { kind: "task", taskId: taskA.id });
   const offlineRemoved = await json(["artifact", "rm", offlineAdd.id, "--task-id", taskA.id], env());

@@ -1,7 +1,7 @@
 import { boardItemDeliveryLock } from "../adapters/paths.js";
 import { publishHcDelivery, type HcPublishRequest } from "../adapters/hc-publisher.js";
 import { isCollabContext } from "@herdr-bots/bots/runner";
-import { acquireFileLock, readTerminalDelivery, type TerminalReceipt } from "@herdr-bots/hc/delivery";
+import { acquireFileLock, readTerminalDelivery, transportRootFromEnv, type TerminalReceipt } from "@herdr-bots/hc/delivery";
 import { currentTaskOwner, isTaskId } from "@herdr-bots/protocol/tasks";
 import { isRecord, type BoardItem } from "@herdr-bots/protocol/types";
 import { loadTerminalState, readTaskOrNull, saveTerminalState } from "../adapters/storage.js";
@@ -140,6 +140,7 @@ interface Publication {
 // No SQLite writer is held while starting holders, waiting for hc, or reading its journal.
 export function publishDeliveries(home: string, env: NodeJS.ProcessEnv, options: Publication) {
   const published: string[] = [];
+  const transportRoot = transportRootFromEnv(env);
   for (const { id, target, data } of listDeliveries(home, "queued")) {
     if (options.target && target !== options.target) continue;
     const row = request(id, data);
@@ -151,12 +152,12 @@ export function publishDeliveries(home: string, env: NodeJS.ProcessEnv, options:
       if (!delivery.id) continue;
       digest ||= delivery.id === `digest-${id}`;
     }
-    const existing = readTerminalDelivery(home, id);
+    const existing = readTerminalDelivery(home, id, transportRoot);
     if (digest && !options.digest && !existing.target) continue;
     if (existing.status !== "queued") {
       const sender = row.kind === "worker" ? row.context.from : undefined;
       const publish: HcPublishRequest = {
-        home, id, entry: options.entry, target, sender, message: row.message, env,
+        home, transportRoot, id, entry: options.entry, target, sender, message: row.message, env,
         pinned: row.kind !== "ask" || !!row.ownerEpoch,
         signal: options.until === id && (row.kind === "agentNudge" || row.kind === "nudge") ? options.nudgeSignal : undefined,
         timeoutMs: Number(env.BOTS_BOARD_DELIVERY_TIMEOUT_MS),

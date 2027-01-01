@@ -77,6 +77,7 @@ function parseOptions(args) {
       options.command = args.slice(index + 1);
       break;
     }
+    if (arg === "--env") die('cannot start "--env"');
     if (arg === "--json") {
       options.flags.json = true;
       continue;

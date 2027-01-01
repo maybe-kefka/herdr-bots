@@ -1,7 +1,7 @@
 import { lstatSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { submitTerminalDelivery, type TerminalDelivery, type TerminalReceipt } from "@herdr-bots/hc/delivery";
+import { submitTerminalDelivery, transportRootFromEnv, type TerminalDelivery, type TerminalReceipt } from "@herdr-bots/hc/delivery";
 import { isRecordValue as isRecord } from "@herdr-bots/hc/parse";
 import { runtimeEntries } from "../config/runtime-entries.js";
 import { findHomeDir } from "../workspace/paths.js";
@@ -56,11 +56,18 @@ export function collabContext({ self, target, state }: CollabSubmission, report?
   };
 }
 
+function transportHome(): { home: string; transportRoot?: string } {
+  const transportRoot = transportRootFromEnv();
+  if (transportRoot !== undefined) return { home: transportRoot, transportRoot };
+  const home = findHomeDir()?.home ?? temporaryHome();
+  return { home };
+}
+
 export function submitCollabDelivery(submission: CollabSubmission, report?: unknown): CollabReceipt {
   const { self, target, message } = submission;
   const context = collabContext(submission, report);
   const result = submitTerminalDelivery({
-    home: findHomeDir()?.home ?? temporaryHome(), entry: runtimeEntries().botsEntry, sender: self.address,
+    ...transportHome(), entry: runtimeEntries().botsEntry, sender: self.address,
     target: target.address, pinned: true, message, context, waitForReady: true,
   });
   return collabReceipt(result, context);

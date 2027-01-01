@@ -121,10 +121,8 @@ export function BoardContent(props: BoardContentProps) {
   }
   if (isInboxView(view)) {
     const taskId = props.selected?.taskId;
-    // The task feed belongs to the Board host, even when the task originated elsewhere.
-    const task = taskId && props.selected?.home === props.hostHome
-      ? props.tasks.find(entry => entry.id === taskId)
-      : undefined;
+    // Task ids are unique in the single host store, so global inbox items resolve against the host task feed.
+    const task = taskId ? props.tasks.find(entry => entry.id === taskId) : undefined;
     return (
       <InboxWorkspace
         listHeading={props.listHeading}

@@ -1,12 +1,12 @@
-import { existsSync, realpathSync } from "node:fs";
-import { basename, isAbsolute, join, resolve } from "node:path";
+import { realpathSync } from "node:fs";
+import { basename, isAbsolute, resolve } from "node:path";
 import { isDirectory, sameBoardHome } from "../adapters/paths.js";
 import type {
   BoardWorkspaceDefaultSource, BoardWorkspaceEntry, BoardWorkspacesPayload,
 } from "@herdr-bots/protocol/catalog";
 import { expandTilde, normalizeHomePath } from "@herdr-bots/bots/workspace";
 import { isDeepStrictEqual } from "node:util";
-import { boardTransaction, withDatabase } from "../adapters/sqlite/connection.js";
+import { boardTransaction, withDatabase, withReadableDatabase } from "../adapters/sqlite/connection.js";
 import {
   listWorkspaceRows, readRegistryRow, writeRegistryRow, type RegistryRow, type WorkspaceRow,
 } from "../adapters/sqlite/workspaces-store.js";
@@ -74,8 +74,8 @@ export class WorkspaceRegistry {
   }
 
   private readState(): RegistryState | null {
-    if (!existsSync(join(this.host, ".herdr-bots"))) return null;
-    return withDatabase(this.host, db => ({ rows: listWorkspaceRows(db), registry: readRegistryRow(db) }));
+    return withReadableDatabase<RegistryState | null>(this.host, () => null,
+      db => ({ rows: listWorkspaceRows(db), registry: readRegistryRow(db) }));
   }
 
   private refresh(): void {

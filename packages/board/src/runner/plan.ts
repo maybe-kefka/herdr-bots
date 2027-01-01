@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { buildLaunchPlan as build, type LaunchContext, type LaunchExtension } from "@herdr-bots/bots/runner";
 import type { LaunchPlan } from "../types.js";
 import { boardBridge } from "../client/board-client.js";
@@ -28,6 +28,7 @@ async function boardExtension(context: LaunchContext, options: LaunchPlanOptions
   });
   const task = resolveLaunchTask(home, {
     callerCwd, taskId: options.taskId, taskDir: options.taskDir, hostHome: board.hostHome,
+    ...(options.storeHome ? { storeHome: options.storeHome } : {}),
   }, env);
   const ownerLaunch = isTaskOwnerLaunch(env);
   const ownerSession = ownerLaunch ? bot.taskHandler?.session ?? "per-task" : undefined;
@@ -37,12 +38,17 @@ async function boardExtension(context: LaunchContext, options: LaunchPlanOptions
   });
   const { boardEntry, assetsRoot } = runtimeEntries();
   const useBoardCli = task || sessionVisibility(profile).directBoard;
+  const transportRoot = task ? resolve(task.storeHome) : resolve(home);
+  const taskPreview = task ? {
+    taskId: task.taskId, taskDir: task.taskDir,
+    ...("workerTaskHome" in task ? { workerTaskHome: task.workerTaskHome } : {}),
+  } : undefined;
   // Dedicated Pi directories bind repeated launches to the correct transcript.
   const dedicated = task && options.bg && !team && ownerSession !== "resident" && launch.cli === "pi" && !continuingSession;
   return {
     preview: {
       board, boardMount: board.mount === "board", config: { ...settings, board: settings.board },
-      sessionProfile: profile, ...task,
+      sessionProfile: profile, ...taskPreview,
     },
     ...(useBoardCli && {
       extraBinShims: { board: boardEntry },
@@ -52,6 +58,7 @@ async function boardExtension(context: LaunchContext, options: LaunchPlanOptions
       ...(board.running && board.url ? { BOTS_BOARD_URL: board.url } : {}),
       ...(!board.enabled ? { BOTS_NO_BOARD: "1" } : {}),
       ...(task ? { BOTS_TASK_ID: task.taskId, BOTS_TASK_DIR: task.taskDir } : {}),
+      BOTS_TRANSPORT_ROOT: transportRoot,
     },
     extraLabels: task ? { task: task.taskId } : undefined,
     parentId: board.parent,

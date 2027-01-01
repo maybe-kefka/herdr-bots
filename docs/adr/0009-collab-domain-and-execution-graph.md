@@ -2,6 +2,8 @@
 
 **已采纳。** 同一份 Ask 答复会改变任务等待状态和投递队列。按工作区遍历多个库很难保证三者一起提交。终端快照又只能证明运行状态，无法说明成员何时汇报了什么。我们决定由 `@herdr-bots/collab` 统一协作规则，在一个宿主内原子写入，并用有来源的执行记录呈现 Task 全程。
 
+**实现状态（collab-p2b）：** Phase 1 与 Phase 2a 已实现，**Phase 2b 已实现**。2b 落地单宿主 `storeHome` 路由与只读语义、显式多库预演/导入/归档与收据、全局投影索引分页、受管会话共享投递根（`BOTS_TRANSPORT_ROOT`）以及后台 Board 持久错误日志；Phase 3 及之后尚未实现。
+
 ## 七包边界
 
 本决策调整 [ADR 0008](0008-monorepo-and-board-decoupling.md) 的包划分。新增 `packages/collab`，作为私有 ESM workspace。下表列出允许的直接仓内依赖，省略 `@herdr-bots/` 前缀。

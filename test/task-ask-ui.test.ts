@@ -24,15 +24,15 @@ function launchTerminal(_kind: string, target: string) {
 
 
 
-function orphanAsk(targetHome: string, title: string, taskId: string) {
-  if (!readTaskOrNull(targetHome, taskId)) {
+function orphanAsk(storeHome: string, workspace: string, title: string, taskId: string) {
+  if (!readTaskOrNull(storeHome, taskId)) {
     createTaskRecord({
-      home: targetHome, id: taskId, title: "Placeholder", workspace: targetHome, cwd: targetHome, source: "cli",
-      owner: { name: "helper", workspace: targetHome, session: "resident", terminalId: null },
+      home: storeHome, id: taskId, title: "Placeholder", workspace, cwd: workspace, source: "cli",
+      owner: { name: "helper", workspace, session: "resident", terminalId: null },
     });
   }
-  const item = createBoardItem({ home: targetHome, title, taskId });
-  withBoardDatabase(targetHome, db => {
+  const item = createBoardItem({ home: storeHome, title, taskId });
+  withBoardDatabase(storeHome, db => {
     db.exec("PRAGMA foreign_keys=OFF");
     db.prepare("DELETE FROM tasks WHERE id=?").run(taskId);
     db.exec("PRAGMA foreign_keys=ON");
@@ -128,7 +128,7 @@ test("an inbox ask opens its task detail and deep link, including tasks from ano
   assert.equal(created.status, 200, created.text);
   assert.equal(created.task.workspace, home);
   const item = await createAsk(fixture, created.task.id, "t9911", "确认发布");
-  assert.equal(item.home, work);
+  assert.equal(item.home, home);
   const link = await waitFor("linked task title", () => env.findAll(env.root, element =>
     element.localName === "button" && element.textContent.includes("查看任务 · 跨工作区审核"))[0]);
   env.click(link);
@@ -143,8 +143,8 @@ test("the inbox keeps unavailable task links local and omits them for standalone
   setupHandlers(fixture);
   await waitFor("connected SSE", () => env.findByAttribute("data-sse-status", "connected"));
   const task = await createTask(fixture);
-  const foreign = orphanAsk(home, "其他工作区的征询", task.id);
-  const missing = orphanAsk(work, "任务已移除", "task-missing");
+  const foreign = orphanAsk(work, home, "其他工作区的征询", "task-foreign");
+  const missing = orphanAsk(work, work, "任务已移除", "task-missing");
   const standalone = createBoardItem({ home: work, title: "独立征询" });
   const registered = await api(fixture, "/api/workspaces/register", { method: "POST", body: { home } });
   assert.equal(registered.status, 200, registered.text);

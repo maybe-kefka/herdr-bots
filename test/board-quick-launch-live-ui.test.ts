@@ -103,7 +103,8 @@ test("quick launch renders two-column target cards, auto preflight and task-awar
     fixture.launchCalls.find(call => call.phase === "run" && call.target === "beta" && call.args.includes("--async")));
   assert.equal(flagValue(launchCall.args, "--task"), "check the receipt");
   assert.equal(flagValue(launchCall.args, "--cwd"), work);
-  const launchRequest = env.requests.filter(entry => entry.url.endsWith("/api/launch") && entry.method === "POST").at(-1);
+  const launchRequest = await waitFor("beta launch request recorded", () =>
+    env.requests.filter(entry => entry.url.endsWith("/api/launch") && entry.method === "POST").at(-1));
   assert.ok(launchRequest);
   assert.deepEqual(launchRequest.body, {
     kind: "bot", home: work, cwd: work, bot: "beta", task: "check the receipt",
@@ -268,7 +269,8 @@ test("quick launch advanced options bind task-id, pass overrides and block inval
   assert.equal(flagValue(launchCall.args, "--mode"), "ro");
   assert.equal(flagValue(launchCall.args, "--scope"), "receipt");
   assert.equal(flagValue(launchCall.args, "--name"), "ql-live");
-  const launchRequest = env.requests.filter(entry => entry.url.endsWith("/api/launch") && entry.method === "POST").at(-1);
+  const launchRequest = await waitFor("bound worker launch request recorded", () =>
+    env.requests.filter(entry => entry.url.endsWith("/api/launch") && entry.method === "POST").at(-1));
   assert.ok(launchRequest);
   assert.deepEqual(launchRequest.body, {
     kind: "bot", home: work, cwd: work, bot: "beta",
@@ -293,7 +295,8 @@ test("workspace asset cards dispatch real bot and team quick launches", async t 
   await waitFor("asset bot launch", () =>
     fixture.launchCalls.find(call => call.phase === "run" && call.target === "beta" &&
       flagValue(call.args, "--cwd") === work));
-  const botRequest = env.requests.filter(entry => entry.url.endsWith("/api/launch") && entry.method === "POST").at(-1);
+  const botRequest = await waitFor("asset bot launch request recorded", () =>
+    env.requests.filter(entry => entry.url.endsWith("/api/launch") && entry.method === "POST").at(-1));
   assert.deepEqual(botRequest?.body, { kind: "bot", home: work, cwd: work, bot: "beta" });
   await waitFor("modal closed", () => env.findByAttribute("data-quick-launch-modal", "true") === null);
   const drawerClose = env.findByAttribute("aria-label", "关闭终端检视器");
@@ -313,6 +316,7 @@ test("workspace asset cards dispatch real bot and team quick launches", async t 
   await waitFor("asset team launch", () =>
     fixture.launchCalls.find(call => call.phase === "run" && call.target === "crew" &&
       flagValue(call.args, "--cwd") === work));
-  const teamRequest = env.requests.filter(entry => entry.url.endsWith("/api/launch") && entry.method === "POST").at(-1);
+  const teamRequest = await waitFor("asset team launch request recorded", () =>
+    env.requests.filter(entry => entry.url.endsWith("/api/launch") && entry.method === "POST").at(-1));
   assert.deepEqual(teamRequest?.body, { kind: "team", home: work, cwd: work, team: "crew" });
 });

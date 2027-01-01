@@ -47,7 +47,7 @@ export class BoardLivenessEngine {
     this.getItems = options.getItems;
     this.now = options.now ?? Date.now;
     this.logError = options.logError ?? ((message: string) => console.error(message));
-    this.ports = boardLivenessPorts();
+    this.ports = boardLivenessPorts(options.env);
     this.decider = new LivenessDecider(options.idleDebounceMs);
     this.ownerNudges = new OwnerNudges(options.ownerIdleDebounceMs ?? options.idleDebounceMs, this.getWorkspaces, this.ports);
   }

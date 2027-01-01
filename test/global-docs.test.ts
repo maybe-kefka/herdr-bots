@@ -545,3 +545,29 @@ test("public guides, developer docs and decision records use current commands an
     }
   }
 });
+
+test("phase 2b docs cover single store, multi-library import, pagination and background logs", () => {
+  const skill = join(PACKAGE_ROOT, "skills", "herdr-bots");
+  const read = (path: string) => readFileSync(path, "utf8");
+  const board = read(join(skill, "references", "board.md"));
+  const detail = read(join(PACKAGE_ROOT, "docs", "agents", "board-store-and-import.md"));
+  const boardCli = read(join(PACKAGE_ROOT, "assets", "board-cli", "SKILL.md"));
+  const zh = read(join(PACKAGE_ROOT, "README.md"));
+  const en = read(join(PACKAGE_ROOT, "README.en.md"));
+  const adr = read(join(PACKAGE_ROOT, "docs", "adr", "0009-collab-domain-and-execution-graph.md"));
+  for (const marker of ["--store-home", "--import-from", "--manifest", "board.log", "nextCursor", "hasMore", "BOTS_TRANSPORT_ROOT"]) {
+    assert.ok(board.includes(marker), `Board guide missing ${marker}`);
+  }
+  for (const marker of ["--store-home", "--import-from", "--manifest", "board.log", "nextCursor", "hasMore"]) {
+    assert.ok(boardCli.includes(marker), `board-cli missing ${marker}`);
+  }
+  for (const [label, text] of [["README.md", zh], ["README.en.md", en]] as const) {
+    for (const marker of ["--store-home", "--import-from", "--manifest"]) {
+      assert.ok(text.includes(marker), `${label} missing ${marker}`);
+    }
+  }
+  for (const marker of ["--store-home", "--home", "registered=0", "import:<sourceId>", "legacy_archive", "import-archive", "BOTS_TRANSPORT_ROOT", "board.log", "256 KiB", "nextCursor", "hasMore"]) {
+    assert.ok(detail.includes(marker), `docs/agents/board-store-and-import.md missing ${marker}`);
+  }
+  assert.ok(adr.includes("Phase 2b 已实现"), "ADR 0009 missing Phase 2b status");
+});

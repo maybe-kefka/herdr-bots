@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import {
   existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync,
 } from "node:fs";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { isRecordValue } from "./client-parse.js";
 import { acquireFileLock, isPidAlive } from "./file-lock.js";
@@ -28,6 +28,7 @@ interface DeliveryRequest {
 
 interface Submission extends DeliveryRequest {
   home: string;
+  transportRoot?: string;
   id?: string;
   waitMs?: number;
   /** Apply timeoutMs per send instead of expiring the queue while waiting for readiness. */
@@ -61,13 +62,32 @@ const QUEUE_POLL_MS = 50;
 const REVALIDATE_MS = 1000;
 const ID = /^[a-zA-Z0-9_-]{1,100}$/;
 
-function deliveryRoot(home: string): string {
-  return resolve(home, ".herdr-bots", "runtime", "deliveries");
+const TRANSPORT_ROOT_ENV = "BOTS_TRANSPORT_ROOT";
+
+// Trusted roots come from the caller or launch environment, never from cwd guesses.
+export function validateTransportRoot(value: string): string {
+  if (typeof value !== "string" || !value || /[\u0000-\u001f]/.test(value) || !isAbsolute(value)) {
+    throw new Error(`Invalid terminal delivery transport root: ${JSON.stringify(value)}`);
+  }
+  return resolve(value);
 }
 
-function directory(home: string, id: string): string {
+export function transportRootFromEnv(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const value = env[TRANSPORT_ROOT_ENV];
+  return value === undefined || value.trim() === "" ? undefined : validateTransportRoot(value.trim());
+}
+
+function deliveryBase(home: string, transportRoot?: string): string {
+  return transportRoot === undefined ? resolve(home) : validateTransportRoot(transportRoot);
+}
+
+function deliveryRoot(base: string): string {
+  return resolve(base, ".herdr-bots", "runtime", "deliveries");
+}
+
+function directory(base: string, id: string): string {
   if (!ID.test(id)) throw new Error("Invalid terminal delivery id");
-  return join(deliveryRoot(home), id);
+  return join(deliveryRoot(base), id);
 }
 
 function write(dir: string, file: string, data: unknown): void {
@@ -85,8 +105,8 @@ function read<T>(dir: string, file: string): T | null {
 }
 
 // Serialize publication and claims. Probes, sends and receipt confirmation run outside the lock.
-function targetQueue(home: string, target: string) {
-  const root = deliveryRoot(home);
+function targetQueue(base: string, target: string) {
+  const root = deliveryRoot(base);
   const name = `.queue-${createHash("sha256").update(target).digest("hex")}.json`;
   const path = join(root, name);
   function ids(): string[] {
@@ -97,7 +117,7 @@ function targetQueue(home: string, target: string) {
     }
   }
   function pending(id: string) {
-    const state = read<Journal>(directory(home, id), "state.json");
+    const state = read<Journal>(directory(base, id), "state.json");
     if (!state || state.finished) return false;
     if (state.durable && !state.sending) return true;
     return state.pid ? isPidAlive(state.pid) : "deadline" in state && Date.now() < state.deadline;
@@ -126,7 +146,7 @@ function targetQueue(home: string, target: string) {
   async function claim(id: string, canSend: HolderOptions["canSend"]) {
     // The publisher records the child PID and its position before releasing the lock.
     let queue = locked(ids);
-    const dir = directory(home, id);
+    const dir = directory(base, id);
     const state = read<Journal>(dir, "state.json");
     if (!state) return false;
     let nextCheck = 0;
@@ -156,7 +176,7 @@ function targetQueue(home: string, target: string) {
     return false;
   }
   function prepare(head: Member, options: HolderOptions): ReturnType<typeof prepareBatch> {
-    const batch = prepareBatch(head, ids(), options);
+    const batch = prepareBatch(head, ids(), options, base);
     if (!batch) return;
     const claimed = locked(() => {
       if (batch.followers.some(({ dir, state }) =>
@@ -172,8 +192,8 @@ function targetQueue(home: string, target: string) {
 }
 
 // A separate journal survives a missing receipt. After the send boundary, silence is ambiguous.
-export function readTerminalDelivery(home: string, id: string): TerminalDelivery {
-  const dir = directory(home, id);
+export function readTerminalDelivery(home: string, id: string, transportRoot?: string): TerminalDelivery {
+  const dir = directory(deliveryBase(home, transportRoot), id);
   const state = read<Journal>(dir, "state.json");
   const receipt = read<TerminalReceipt>(dir, "receipt.json");
   if (receipt?.id === id) return receipt;
@@ -188,11 +208,13 @@ export function readTerminalDelivery(home: string, id: string): TerminalDelivery
   return { id, status, target: state?.target ?? "", error: `Delivery ${id} lost its receipt (${status})` };
 }
 
-export function waitForTerminalDelivery(home: string, id: string, waitMs = FOREGROUND_WAIT_MS): TerminalDelivery {
+export function waitForTerminalDelivery(
+  home: string, id: string, waitMs = FOREGROUND_WAIT_MS, transportRoot?: string,
+): TerminalDelivery {
   const until = Date.now() + waitMs;
   const signal = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
   for (;;) {
-    const result = readTerminalDelivery(home, id);
+    const result = readTerminalDelivery(home, id, transportRoot);
     const remaining = until - Date.now();
     if (result.status !== "queued" || remaining <= 0) return result;
     Atomics.wait(signal, 0, 0, Math.min(RECEIPT_POLL_MS, remaining));
@@ -200,11 +222,11 @@ export function waitForTerminalDelivery(home: string, id: string, waitMs = FOREG
 }
 
 export async function waitForTerminalDeliveryAsync(
-  home: string, id: string, waitMs = FOREGROUND_WAIT_MS,
+  home: string, id: string, waitMs = FOREGROUND_WAIT_MS, transportRoot?: string,
 ): Promise<TerminalDelivery> {
   const until = Date.now() + waitMs;
   for (;;) {
-    const result = readTerminalDelivery(home, id);
+    const result = readTerminalDelivery(home, id, transportRoot);
     const remaining = until - Date.now();
     if (result.status !== "queued" || remaining <= 0) return result;
     await delay(Math.min(RECEIPT_POLL_MS, remaining));
@@ -212,17 +234,21 @@ export async function waitForTerminalDeliveryAsync(
 }
 
 // Only the journal is needed for liveness. Keep message bodies and caller context private.
-export function pendingTerminalDeliveries(homes: readonly string[]) {
+export function pendingTerminalDeliveries(homes: readonly string[], transportRoot?: string) {
+  const bases = new Set<string>(homes.map(home => resolve(home)));
+  if (transportRoot !== undefined) bases.add(validateTransportRoot(transportRoot));
+  const envRoot = transportRootFromEnv();
+  if (envRoot) bases.add(envRoot);
   const senders = new Set<string>();
   const targets = new Set<string>();
-  for (const home of homes) {
+  for (const base of bases) {
     let entries;
-    try { entries = readdirSync(deliveryRoot(home), { withFileTypes: true }); } catch { continue; }
+    try { entries = readdirSync(deliveryRoot(base), { withFileTypes: true }); } catch { continue; }
     for (const entry of entries) {
       if (!entry.isDirectory() || !ID.test(entry.name)) continue;
-      const dir = directory(home, entry.name);
+      const dir = directory(base, entry.name);
       if (existsSync(join(dir, "receipt.json"))) continue;
-      const delivery = readTerminalDelivery(home, entry.name);
+      const delivery = readTerminalDelivery(base, entry.name);
       if (delivery.status !== "queued") continue;
       targets.add(delivery.target);
       const sender = read<Journal>(dir, "state.json")?.sender;
@@ -232,8 +258,8 @@ export function pendingTerminalDeliveries(homes: readonly string[]) {
   return { senders, targets };
 }
 
-export function cleanupTerminalDeliveries(home: string, now = Date.now()): void {
-  const root = deliveryRoot(home);
+export function cleanupTerminalDeliveries(home: string, now = Date.now(), transportRoot?: string): void {
+  const root = deliveryRoot(deliveryBase(home, transportRoot));
   let entries;
   try { entries = readdirSync(root, { withFileTypes: true }); } catch { return; }
   for (const entry of entries) {
@@ -273,14 +299,15 @@ function publishRequest(dir: string, request: DeliveryRequest, deadline: number)
 
 export function submitTerminalDelivery(options: Submission): TerminalDelivery {
   const { home, entry, id = randomUUID(), env, waitMs, target, message, context } = options;
-  const dir = directory(home, id);
+  const base = deliveryBase(home, options.transportRoot);
+  const dir = directory(base, id);
   const fallback = options.waitForReady ? DRAFT_SEND_TIMEOUT_MS : DEFAULT_TIMEOUT;
   const timeout = options.timeoutMs ?? fallback;
   const budget = Number.isFinite(timeout) ? Math.max(0, timeout) : fallback;
   const deadline = Date.now() + budget;
   const request = { entry, target, sender: options.sender, pinned: options.pinned, message, context };
-  const receipt = () => waitMs === 0 ? readTerminalDelivery(home, id) : waitForTerminalDelivery(home, id, waitMs);
-  targetQueue(home, target).update(() => {
+  const receipt = () => waitMs === 0 ? readTerminalDelivery(base, id) : waitForTerminalDelivery(base, id, waitMs);
+  targetQueue(base, target).update(() => {
     if (!publishRequest(dir, request, options.durable ? 0 : deadline)) {
       const previous = read<Journal>(dir, "state.json");
       if (!options.durable || previous?.target !== target || previous.sending !== false
@@ -289,8 +316,9 @@ export function submitTerminalDelivery(options: Submission): TerminalDelivery {
       write(dir, "request.json", request);
       rmSync(join(dir, "claimed.json"), { force: true });
     }
-    const child = spawn(process.execPath, [entry, "--internal-terminal-deliver", resolve(home), id], {
-      detached: true, stdio: options.signal ? ["ignore", "ignore", "ignore", "ipc"] : "ignore", env: env ?? process.env,
+    const childEnv = { ...(env ?? process.env), [TRANSPORT_ROOT_ENV]: base };
+    const child = spawn(process.execPath, [entry, "--internal-terminal-deliver", base, id], {
+      detached: true, stdio: options.signal ? ["ignore", "ignore", "ignore", "ipc"] : "ignore", env: childEnv,
     });
     child.once("error", () => { /* spawn failure has no pid */ });
     child.unref();
@@ -343,12 +371,12 @@ function compatibleWindow(head: DeliveryWindow, follower: DeliveryWindow): boole
 
 // The head owns the lane until every member has a receipt. A refused send releases
 // its suffix so the next ready probe can select a fresh prefix.
-function prepareBatch(head: Member, ids: string[], options: HolderOptions) {
+function prepareBatch(head: Member, ids: string[], options: HolderOptions, base: string) {
   const offset = ids.indexOf(head.id);
   if (!options.prepareBatch || offset < 0) return;
   const members = [head];
   for (const id of ids.slice(offset + 1)) {
-    const dir = directory(options.home, id);
+    const dir = directory(base, id);
     const state = read<Journal>(dir, "state.json");
     const request = read<DeliveryRequest>(dir, "request.json");
     if (!state || state.finished || state.sending || !state.pid || !isPidAlive(state.pid)
@@ -371,6 +399,7 @@ function prepareBatch(head: Member, ids: string[], options: HolderOptions) {
 
 export interface HolderOptions {
   home: string;
+  transportRoot?: string;
   id: string;
   /** At a ready probe, validate and combine a consecutive prefix, including the guarded head. */
   prepareBatch?: (requests: readonly QueuedDelivery[]) => DeliveryBatch | undefined;
@@ -380,10 +409,11 @@ export interface HolderOptions {
 
 export async function runTerminalDeliveryHolder(options: HolderOptions & TerminalPolicy): Promise<void> {
   const { home, id, confirm, canSend, infrastructureKind } = options;
-  const dir = directory(home, id);
+  const base = deliveryBase(home, options.transportRoot);
+  const dir = directory(base, id);
   const initial = read<Journal>(dir, "state.json");
   if (!initial) return;
-  const queue = targetQueue(home, initial.target);
+  const queue = targetQueue(base, initial.target);
   const claim = await queue.claim(id, canSend);
   if (!claim) return;
   const request = read<DeliveryRequest>(dir, "claimed.json");
@@ -447,6 +477,6 @@ export async function runTerminalDeliveryHolder(options: HolderOptions & Termina
       rmSync(join(member.dir, "claimed.json"), { force: true });
     }
     queue.update();
-    cleanupTerminalDeliveries(home);
+    cleanupTerminalDeliveries(base);
   }
 }

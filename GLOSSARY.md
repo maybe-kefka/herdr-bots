@@ -12,6 +12,9 @@ Board 汇集多个工作区的任务与会话。用户可以持续跟进一项�
 **Default Workspace**（默认工作区）
 Board 优先展示的 **Workspace**，其 **Handler** 也可供其他工作区借用。初始值来自启动 Board 的工作区。
 
+**Store Home**（协作宿主）
+承载唯一 `board.db` 的宿主目录。注册或注销 **Workspace** 只改变它与其他工作区的关系；独立库需显式清单导入才能进入全局视图。
+
 **Context Subject**（上下文主体）
 独立拥有规则、记忆、技能与工具的仓库、Bot、Team 或团队角色。
 

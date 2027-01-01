@@ -54,26 +54,41 @@ function callerOwnerHome(callerCwd: string, taskId: string, env: NodeJS.ProcessE
 
 export function resolveLaunchTask(
   callerHome: string,
-  options: { callerCwd: string; taskId?: string; taskDir?: string; hostHome: string | null },
+  options: { callerCwd: string; taskId?: string; taskDir?: string; hostHome: string | null; storeHome?: string },
   env: NodeJS.ProcessEnv,
 ) {
-  const storeHome = taskStoreHomeFromEnv(env) ?? callerHome;
+  const explicitStore = options.storeHome;
+  const storeHome = explicitStore ?? taskStoreHomeFromEnv(env) ?? callerHome;
   const taskId = options.taskId?.trim() ?? inheritedTaskId(storeHome, env, taskActorInputFromEnv(env), "launch");
   if (taskId === undefined) return undefined;
   if (!isTaskId(taskId)) {
     throw new Error(`Invalid --task-id ${JSON.stringify(taskId)}.`);
   }
+  const requireInExplicitStore = (home: string) => {
+    if (explicitStore && !previewTask(home, taskId)) {
+      throw new Error(`Task ${taskId} not found in store ${home}.`);
+    }
+  };
   if (isTaskOwnerLaunch(env)) {
-    const dir = options.taskDir ?? (env.BOTS_TASK_DIR?.trim() || boardTaskDir(callerHome, taskId));
-    return { taskId, taskDir: resolve(dir) };
+    const dir = options.taskDir ?? (env.BOTS_TASK_DIR?.trim() || boardTaskDir(storeHome, taskId));
+    return { taskId, taskDir: resolve(dir), storeHome };
   }
   // A resident Owner can use one store for several tasks in the same terminal.
-  if (options.taskId === undefined) return { taskId, workerTaskHome: storeHome, taskDir: boardTaskDir(storeHome, taskId) };
+  if (options.taskId === undefined) {
+    requireInExplicitStore(storeHome);
+    return { taskId, workerTaskHome: storeHome, taskDir: boardTaskDir(storeHome, taskId), storeHome };
+  }
+  if (explicitStore) {
+    requireInExplicitStore(explicitStore);
+    return {
+      taskId, workerTaskHome: explicitStore, taskDir: boardTaskDir(explicitStore, taskId), storeHome: explicitStore,
+    };
+  }
   const candidates = new Set([storeHome, callerHome]);
   if (options.hostHome) candidates.add(options.hostHome);
   const workerTaskHome = [...candidates].find(home => previewTask(home, taskId))
     ?? callerOwnerHome(options.callerCwd, taskId, env) ?? storeHome;
-  return { taskId, workerTaskHome, taskDir: boardTaskDir(workerTaskHome, taskId) };
+  return { taskId, workerTaskHome, taskDir: boardTaskDir(workerTaskHome, taskId), storeHome: workerTaskHome };
 }
 
 export function prepareTaskWorkerDispatch(

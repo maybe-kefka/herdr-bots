@@ -1,7 +1,5 @@
-import { existsSync } from "node:fs";
-import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
-import { withDatabase } from "./connection.js";
+import { withDatabase, withReadableDatabase } from "./connection.js";
 
 // `active_task_contexts` is the only remaining id/data table read through these helpers.
 type SimpleTable = "active_task_contexts";
@@ -17,8 +15,7 @@ export function selectRecord(db: DatabaseSync, table: SimpleTable, id: string): 
 }
 
 export function readRecord(home: string, table: SimpleTable, id: string): unknown {
-  if (!existsSync(join(home, ".herdr-bots"))) return null;
-  return withDatabase(home, db => selectRecord(db, table, id));
+  return withReadableDatabase<unknown>(home, () => null, db => selectRecord(db, table, id));
 }
 
 export function writeRecord(home: string, table: SimpleTable, id: string, data: object): void {

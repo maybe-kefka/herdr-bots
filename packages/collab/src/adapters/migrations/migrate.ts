@@ -135,7 +135,7 @@ function collectOrphans(home: string, database: string | null, version: number, 
   return orphans;
 }
 
-function configureMigrationDb(db: DatabaseSync): void {
+export function configureMigrationDb(db: DatabaseSync): void {
   db.exec("PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON; PRAGMA synchronous=NORMAL");
 }
 
@@ -227,7 +227,7 @@ function restoreFiles(snapshots: FileSnapshot[]): void {
   }
 }
 
-function verifyCommittedDatabase(database: string): void {
+export function verifyCommittedDatabase(database: string): void {
   const db = new DatabaseSync(database, { readOnly: true });
   try {
     const row = db.prepare("PRAGMA user_version").get() as { user_version?: unknown } | undefined;

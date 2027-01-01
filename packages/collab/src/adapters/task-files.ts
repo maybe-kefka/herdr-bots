@@ -6,7 +6,7 @@ import { inferTaskAttachmentMime, MAX_TASK_ATTACHMENT_BYTES, type TaskAttachment
 import { isTaskId } from "@herdr-bots/protocol/tasks";
 import { TaskStoreError } from "../model/errors.js";
 import { boardTaskDir, boardTaskFilesDir, isInsideDir } from "./paths.js";
-import { withDatabase } from "./sqlite/connection.js";
+import { withReadableDatabase } from "./sqlite/connection.js";
 
 function checkedFilesDir(home: string, taskId: string): string {
   if (!isTaskId(taskId)) throw new TaskStoreError("Invalid task id", 400);
@@ -72,8 +72,7 @@ export function readStoredTaskAttachment(
 }
 
 export function taskFileUploadExists(home: string, taskId: string, storageName: string): boolean {
-  if (!existsSync(join(home, ".herdr-bots"))) return false;
-  return Boolean(withDatabase(home, db =>
-    db.prepare("SELECT 1 FROM task_files WHERE task_id=? AND storage_name=? AND kind='upload'")
+  return withReadableDatabase<boolean>(home, () => false, db =>
+    Boolean(db.prepare("SELECT 1 FROM task_files WHERE task_id=? AND storage_name=? AND kind='upload'")
       .get(taskId, storageName)));
 }

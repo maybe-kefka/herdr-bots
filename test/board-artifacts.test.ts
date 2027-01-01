@@ -7,6 +7,7 @@ import { request as httpRequest } from "node:http";
 import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { boardPaths } from "@herdr-bots/collab/paths";
+import { createCollaboration } from "@herdr-bots/collab/scoped";
 import { ARTIFACT_MAX_FILE_BYTES, addArtifact, artifactToView, listArtifacts, readArtifact, readArtifactEntries, readArtifactText, removeArtifact } from "@herdr-bots/collab/artifacts";
 import { createBoardServer } from "@herdr-bots/board/server";
 import { setupHome } from "@herdr-bots/board/runner";
@@ -441,7 +442,6 @@ test("board server serves artifacts behind auth/CSRF, aggregates workspaces and 
   const secondHome = join(root, "second-home");
   setupHome({ homeDir: secondHome });
   writeFileSync(join(root, "second.md"), "# Second workspace\n");
-  const secondArtifact = addArtifact({ home: secondHome, target: join(root, "second.md"), name: "second", title: "Second" }).artifact;
   const noAuthRegister = await fetch(`${base}/api/workspaces/register`, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ home: secondHome }),
   });
@@ -451,16 +451,33 @@ test("board server serves artifacts behind auth/CSRF, aggregates workspaces and 
     body: JSON.stringify({ home: secondHome }),
   });
   assert.equal(badOrigin.status, 403);
+  assert.equal(existsSync(boardPaths(secondHome).database), false);
   const register = await fetch(`${base}/api/workspaces/register`, {
     method: "POST", headers: { ...auth, "Content-Type": "application/json", Origin: base },
     body: JSON.stringify({ home: secondHome }),
   });
   assert.equal(register.status, 200);
+  const secondWorkspaceId = createCollaboration({ home: secondHome }).workspace().scope.workspaceId;
+  const secondArtifact = addArtifact({
+    home, target: join(root, "second.md"), name: "second", title: "Second",
+    assetScope: { kind: "workspace", workspaceId: secondWorkspaceId },
+  }).artifact;
+  assert.equal(existsSync(boardPaths(secondHome).database), false, "second workspace writes belong to the host store");
   const aggregated = await fetch(`${base}/api/artifacts`, { headers: auth }).then(response => response.json()) as {
     artifacts: Array<{ id: string; workspace: string; home: string }>;
   };
   assert.ok(aggregated.artifacts.some(entry => entry.id === protoArtifact.id && entry.workspace === home));
-  assert.ok(aggregated.artifacts.some(entry => entry.id === secondArtifact.id && entry.workspace === secondHome));
+  assert.ok(aggregated.artifacts.some(entry =>
+    entry.id === secondArtifact.id && entry.workspace === realpathSync(secondHome) && entry.home === realpathSync(secondHome)));
+  const filteredSecond = await fetch(`${base}/api/artifacts?home=${encodeURIComponent(secondHome)}`, { headers: auth })
+    .then(response => response.json()) as { artifacts: Array<{ id: string; workspace: string }>; hasMore: boolean; nextCursor: string | null };
+  assert.deepEqual(filteredSecond.artifacts.map(entry => entry.id), [secondArtifact.id]);
+  assert.equal(filteredSecond.artifacts[0].workspace, realpathSync(secondHome));
+  assert.equal(filteredSecond.hasMore, false);
+  assert.equal(filteredSecond.nextCursor, null);
+  const filteredHome = await fetch(`${base}/api/artifacts?home=${encodeURIComponent(home)}`, { headers: auth })
+    .then(response => response.json()) as { artifacts: Array<{ id: string }> };
+  assert.equal(filteredHome.artifacts.some(entry => entry.id === secondArtifact.id), false);
 
   const csrfBad = await fetch(`${base}/api/artifacts/remove`, {
     method: "POST", headers: { ...auth, "Content-Type": "application/json", Origin: "https://evil.example" },

@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { validateTransportRoot } from "@herdr-bots/hc/delivery";
 import type { LaunchPlan } from "../types.js";
 import { buildCliCommand } from "../adapters/index.js";
 import { checkEnv, loadConfig, resolveSettings } from "../config/local-config.js";
@@ -169,11 +170,13 @@ export async function buildLaunchPlan<Preview extends object = object>(
       teamEnvVars.BOTS_PARENT_TEAM_RUN_ID = env.BOTS_TEAM_RUN_ID;
     }
   }
+  const transportRoot = validateTransportRoot(extension.extraEnv?.BOTS_TRANSPORT_ROOT ?? callerPaths.home);
   const childEnvVars: Record<string, string> = {
     ...cliCommand.env,
     PATH: runtimeCliPath(runtimeBinDir, env.PATH ?? process.env.PATH ?? ""),
     HERDR_BOTS_HOME: callerPaths.home,
     ...extension.extraEnv,
+    BOTS_TRANSPORT_ROOT: transportRoot,
     BOTS_CURRENT_BOT: pathPeer ? `${ref.targetHome}:${bot.name}` : ref.isExternalPeer ? ref.raw : bot.name,
     BOTS_CURRENT_BOT_REF: ref.raw,
     BOTS_SESSION_PROFILE: serializeSessionProfile(profile),

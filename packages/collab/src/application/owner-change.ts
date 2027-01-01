@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { assertNever, type TaskRecord } from "@herdr-bots/protocol/tasks";
 import {
-  waitForTerminalDelivery, waitForTerminalDeliveryAsync,
+  transportRootFromEnv, waitForTerminalDelivery, waitForTerminalDeliveryAsync,
 } from "@herdr-bots/hc/delivery";
 import { enqueueDelivery } from "../adapters/sqlite/queue.js";
 import { commitTaskWithResultAsync, readTask, withTaskLocks } from "../adapters/storage.js";
@@ -31,9 +31,10 @@ export async function changeTaskOwner(
     default: return assertNever(outcome, "owner change");
   }
   // Both the launch and the commit lock have been released before the receipt wait.
+  const transportRoot = transportRootFromEnv();
   const result = outcome.source === "board"
-    ? await waitForTerminalDeliveryAsync(home, outcome.deliveryId)
-    : waitForTerminalDelivery(home, outcome.deliveryId);
+    ? await waitForTerminalDeliveryAsync(home, outcome.deliveryId, undefined, transportRoot)
+    : waitForTerminalDelivery(home, outcome.deliveryId, undefined, transportRoot);
   // A dead pre-send holder can be resumed under the same attempt ID.
   if (result.status === "unknown") {
     await withTaskLocks(home, taskId, () => {

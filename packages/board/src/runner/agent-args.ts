@@ -10,6 +10,7 @@ export interface LaunchPlanOptions extends Omit<CoreOptions, "extension"> {
   boardBridge?: BoardBridge;
   taskId?: string;
   taskDir?: string;
+  storeHome?: string;
 }
 
 function taskLabels(plan: { taskId?: string }) {

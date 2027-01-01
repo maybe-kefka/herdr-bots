@@ -25,6 +25,7 @@ import { nowIso, parseCookies, tokenEquals } from "./http.js";
 import { BoardBuildSnapshot } from "./build-snapshot.js";
 import type { BoardLivenessEngine } from "./liveness.js";
 import { collectActiveWork, HostTaskFeed } from "@herdr-bots/collab/active-work";
+import { createCollaboration } from "@herdr-bots/collab/scoped";
 
 type SseReason = "reset" | "update";
 
@@ -181,6 +182,11 @@ export abstract class BoardServerCore {
     return sameBoardHome(a, b);
   }
 
+  // Resolve a registered workspace path to its stable store identity without opening its old database.
+  protected workspaceIdOf(homePath: string): string {
+    return createCollaboration({ home: homePath }).workspace().scope.workspaceId;
+  }
+
   protected get workspaces(): string[] {
     return this.registry.workspaces;
   }
@@ -235,7 +241,7 @@ export abstract class BoardServerCore {
   }
 
   protected syncActiveWork(task?: TaskRecord): void {
-    const { work: next, hostTasks } = collectActiveWork(this.workspaces, this.home);
+    const { work: next, hostTasks } = collectActiveWork(this.home);
     const changed = next.deliveringAsks !== this.activeWork.deliveringAsks || next.activeTasks !== this.activeWork.activeTasks;
     this.activeWork = next;
     if (changed) this.publishLifecycle();
@@ -291,13 +297,7 @@ export abstract class BoardServerCore {
   }
 
   protected collectItems(): BoardItem[] {
-    const result: BoardItem[] = [];
-    for (const workspace of this.workspaces) {
-      for (const item of listBoardItems(workspace)) {
-        result.push({ ...item, home: workspace });
-      }
-    }
-    return result.sort((a, b) => (b.createdAt.localeCompare(a.createdAt)) || a.id.localeCompare(b.id));
+    return listBoardItems(this.home);
   }
 
   protected collectOpenTargets(): Set<string> {
@@ -368,26 +368,19 @@ export abstract class BoardServerCore {
   protected processOnce(): void {
     const pending = new Set<string>();
     let changed = false;
-    for (const workspace of [...this.workspaces]) {
-      let items: BoardItem[];
-      try {
-        if (this.hcEnabled) publishDeliveries(workspace, this.env, { entry: runtimeEntries().boardEntry });
-        items = listBoardItems(workspace);
-      } catch { continue; }
-      for (const item of items) {
-        const key = workspace + "/" + item.id;
-        if (item.delivery?.status !== "delivering") {
-          if (this.pendingAnswers.has(key)) changed = true;
-          continue;
-        }
-        try {
-          const updated = tryDeliverBoardItem(workspace, item.id, {
-            env: this.env, hc: this.hcEnabled, waitMs: 0, entry: runtimeEntries().boardEntry,
-          });
-          if (updated.delivery.status === "delivering") pending.add(key);
-          if (updated.delivery.status !== item.delivery.status || updated.delivery.id !== item.delivery.id) changed = true;
-        } catch { continue; }
+    if (this.hcEnabled) publishDeliveries(this.home, this.env, { entry: runtimeEntries().boardEntry });
+    for (const item of listBoardItems(this.home)) {
+      if (item.delivery?.status !== "delivering") {
+        if (this.pendingAnswers.has(item.id)) changed = true;
+        continue;
       }
+      try {
+        const updated = tryDeliverBoardItem(this.home, item.id, {
+          env: this.env, hc: this.hcEnabled, waitMs: 0, entry: runtimeEntries().boardEntry,
+        });
+        if (updated.delivery.status === "delivering") pending.add(item.id);
+        if (updated.delivery.status !== item.delivery.status || updated.delivery.id !== item.delivery.id) changed = true;
+      } catch { continue; }
     }
     this.pendingAnswers = pending;
     if (changed) { this.syncActiveWork(); this.broadcastItems(); }

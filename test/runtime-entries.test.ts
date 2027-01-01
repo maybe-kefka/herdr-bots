@@ -6,7 +6,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
 import { buildLaunchPlan as buildBoardPlan } from "@herdr-bots/board/runner";
-import { hcBackgroundArgs } from "@herdr-bots/board/lifecycle";
+import { boardLogPreloadUrl, hcBackgroundArgs } from "@herdr-bots/board/lifecycle";
 import { buildTaskLaunchCommand } from "@herdr-bots/board/runner/owner-launch";
 import { collectWorkspaceCatalog } from "@herdr-bots/board/runner/catalog";
 import { readBoardAsset } from "@herdr-bots/board/server/assets";
@@ -29,7 +29,8 @@ test("Board background forwards API options to the selected Board entry", () => 
       apiOnly: true, allowOrigin: "https://ui.example", env: {},
     }));
   assert.deepEqual(args.slice(args.indexOf("--") + 1), [
-    process.execPath, boardEntry, "start", "--home", root, "--host", "127.0.0.1", "--port", "22345",
+    process.execPath, "--import", boardLogPreloadUrl(), boardEntry, "start", "--home", root,
+    "--host", "127.0.0.1", "--port", "22345",
     "--public-url", "", "--internal-serve", "--api-only", "--allow-origin", "https://ui.example",
   ]);
 });

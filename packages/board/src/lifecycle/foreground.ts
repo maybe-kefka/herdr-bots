@@ -10,6 +10,7 @@ import type { SessionObservabilityProvider } from "@herdr-bots/collab/transcript
 import type { BoardServerController } from "../server/index.js";
 import { describeBoardInstance, registerBoardWorkspace } from "./status.js";
 import { assertBoardHealth, discoveryOptions, resolveBoardOptions, sleep } from "./helpers.js";
+import { appendBoardLog, installBoardLogCapture, logBoardError } from "./board-log.js";
 import type { BoardStartOptions, BoardStatusReport } from "./types.js";
 
 export interface ForegroundStartResult {
@@ -123,6 +124,22 @@ async function reuseForeground(
 }
 
 export async function startBoardForeground(options: BoardStartOptions & {
+  internalServe?: boolean; sessionProvider?: SessionObservabilityProvider;
+}): Promise<ForegroundStartResult> {
+  const logHome = options.internalServe ? options.home : undefined;
+  if (logHome) {
+    installBoardLogCapture(logHome);
+    appendBoardLog(logHome, `internal server starting (pid=${process.pid})`, "lifecycle");
+  }
+  try {
+    return await startBoardForegroundImpl(options);
+  } catch (error) {
+    if (logHome) logBoardError(logHome, "start", error);
+    throw error;
+  }
+}
+
+async function startBoardForegroundImpl(options: BoardStartOptions & {
   internalServe?: boolean; sessionProvider?: SessionObservabilityProvider;
 }): Promise<ForegroundStartResult> {
   const resolved = resolveBoardOptions(options);

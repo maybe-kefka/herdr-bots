@@ -32,7 +32,7 @@ export class BoardServerRuntime extends BoardServerTerminalStreamRoutes implemen
       idleDebounceMs: durationOption(opts.livenessIdleDebounceMs, DEFAULT_LIVENESS_IDLE_DEBOUNCE_MS, 0),
       ownerIdleDebounceMs: durationOption(opts.livenessIdleDebounceMs, DEFAULT_OWNER_IDLE_DEBOUNCE_MS, 0),
       checkIntervalMs: durationOption(opts.livenessCheckIntervalMs, DEFAULT_LIVENESS_CHECK_INTERVAL_MS, 1),
-      getWorkspaces: () => this.workspaces,
+      getWorkspaces: () => [this.home],
       getTerminals: () => this.collectLivenessTerminals(),
       getItems: () => this.collectItems(),
     });
