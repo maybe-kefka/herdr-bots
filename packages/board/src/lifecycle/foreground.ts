@@ -9,7 +9,7 @@ import { hcAvailable, hcGetTerminal, hcRun } from "@herdr-bots/hc/cli";
 import type { SessionObservabilityProvider } from "@herdr-bots/collab/transcript";
 import type { BoardServerController } from "../server/index.js";
 import { describeBoardInstance, registerBoardWorkspace } from "./status.js";
-import { discoveryOptions, resolveBoardOptions, sleep } from "./helpers.js";
+import { assertBoardHealth, discoveryOptions, resolveBoardOptions, sleep } from "./helpers.js";
 import type { BoardStartOptions, BoardStatusReport } from "./types.js";
 
 export interface ForegroundStartResult {
@@ -107,6 +107,7 @@ async function reuseForeground(
   discovery: { hcTerminal?: string | null; source?: string | null },
   env: NodeJS.ProcessEnv | undefined,
 ): Promise<ForegroundStartResult> {
+  await assertBoardHealth(info);
   const registered = await registerBoardWorkspace(info, home);
   return {
     mode: "reuse",

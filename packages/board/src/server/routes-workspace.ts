@@ -2,14 +2,15 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { resolve } from "node:path";
 import { listTasks, readTaskOrNull } from "@herdr-bots/collab/storage";
 import {
-  answerBoardItemEntryAsync, BoardFilePreviewError, createBoardItem, readBoardFilePreview, readBoardFileRaw,
+  answerBoardItemEntryAsync, BoardFilePreviewError, readBoardFilePreview, readBoardFileRaw,
   readBoardItem,
 } from "@herdr-bots/collab/asks";
+import { createCollaboration } from "@herdr-bots/collab/scoped";
 import { tryDeliverBoardItem } from "@herdr-bots/collab/delivery";
 import { runtimeEntries } from "../config/runtime-entries.js";
 import type { BoardItem } from "@herdr-bots/protocol";
 import { optionalStringField, parseAskBody, requireLocalCommand } from "./command-input.js";
-import { nowIso, readJsonBody, sendJson, SSE_HEADERS } from "./http.js";
+import { nowIso, readJsonBody, sendJson, sendRouteError, SSE_HEADERS } from "./http.js";
 import { BoardServerLaunchRoutes } from "./routes-launch.js";
 import type { BoardSessionLease } from "./types.js";
 import { DEFAULT_LIVENESS_CHECK_INTERVAL_MS, DEFAULT_LIVENESS_IDLE_DEBOUNCE_MS } from "@herdr-bots/collab/liveness";
@@ -141,17 +142,15 @@ export abstract class BoardServerWorkspaceRoutes extends BoardServerLaunchRoutes
       if (body.taskId !== undefined) { sendJson(res, 400, { error: "Use the task Ask route" }); return true; }
       let item: BoardItem;
       try {
-        item = createBoardItem({
-          ...parseAskBody(body), home, cwd: home,
-          env: {
-            BOTS_CURRENT_BOT: optionalStringField(body, "bot"),
-            BOTS_CURRENT_TEAM: optionalStringField(body, "team"),
-            BOTS_CURRENT_ROLE: optionalStringField(body, "role"),
-            BOTS_TEAM_RUN_ID: optionalStringField(body, "runId"),
-          },
+        const env: NodeJS.ProcessEnv = {
+          ...this.env, BOTS_CURRENT_BOT: optionalStringField(body, "bot"), BOTS_CURRENT_TEAM: optionalStringField(body, "team"),
+          BOTS_CURRENT_ROLE: optionalStringField(body, "role"), BOTS_TEAM_RUN_ID: optionalStringField(body, "runId"),
+        };
+        item = createCollaboration({ home, env }).workspace().asks.create({
+          ...parseAskBody(body), cwd: home, env,
         });
       } catch (error) {
-        sendJson(res, 400, { error: error instanceof Error ? error.message : String(error) });
+        sendRouteError(res, error);
         return true;
       }
       this.syncActiveWork();
@@ -183,10 +182,10 @@ export abstract class BoardServerWorkspaceRoutes extends BoardServerLaunchRoutes
       try {
         answered = await answerBoardItemEntryAsync(registered, body.id, body.answers, { noSend: body.noSend === true });
       } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        const statusCode = (error as { statusCode?: number }).statusCode;
-        const status = statusCode ?? (/not found/i.test(message) ? 404 : 400);
-        sendJson(res, status, { error: message });
+        if (!(error as { statusCode?: number }).statusCode) {
+          const message = error instanceof Error ? error.message : String(error);
+          sendJson(res, /not found/i.test(message) ? 404 : 400, { error: message });
+        } else sendRouteError(res, error);
         return true;
       }
       this.syncActiveWork(answered.task ?? undefined);

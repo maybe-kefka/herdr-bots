@@ -6,16 +6,21 @@ import { boardPaths, isInsideDir } from "../paths.js";
 import { isRecord } from "@herdr-bots/protocol/types";
 import { fingerprint } from "../fingerprint.js";
 import type { scanLegacy } from "./import-json.js";
-import type { Table } from "../sqlite/schema.js";
+import type { LegacyTable } from "../sqlite/schema.js";
 
-export type Migration = ReturnType<typeof scanLegacy>;
+type Migration = ReturnType<typeof scanLegacy>;
+
+export interface ArchiveReporter {
+  report: { archived: number; backupDir: string };
+  reportIssue(source: string, error: unknown): void;
+}
 
 // A receipt survives archival and subsequent edits/deletions in SQLite. A partially
 // damaged collection can therefore be repaired without resurrecting old rows.
 export function importLegacy(db: DatabaseSync, migration: Migration): void {
   const { rows, files, report, reportIssue: skip } = migration;
-  const counts = new Map<Table, number>();
-  const count = (table: Table) => Number(db.prepare(`SELECT count(*) AS n FROM ${table}`).get()?.n);
+  const counts = new Map<LegacyTable, number>();
+  const count = (table: LegacyTable) => Number(db.prepare(`SELECT count(*) AS n FROM ${table}`).get()?.n);
   const receipt = db.prepare("SELECT hash FROM legacy_imports WHERE table_name=? AND id=?");
   const certify = db.prepare("INSERT INTO legacy_imports VALUES (?,?,?)");
   for (const { table, id, data, sources } of rows.values()) {
@@ -55,7 +60,7 @@ export function importLegacy(db: DatabaseSync, migration: Migration): void {
 
 // Only committed receipts reach this step. A crash on either side of rename
 // leaves a recoverable claim. Never overwrite another backup or move changed bytes.
-export function archiveLegacy(db: DatabaseSync, home: string, migration?: Migration): void {
+export function archiveLegacy(db: DatabaseSync, home: string, migration?: ArchiveReporter): void {
   const pending = db.prepare("SELECT * FROM legacy_archive").all();
   if (!pending.length) return;
   const { dir } = boardPaths(home);

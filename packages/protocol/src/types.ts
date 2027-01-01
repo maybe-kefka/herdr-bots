@@ -1,3 +1,5 @@
+import type { AssetScope } from "./asset-scope.js";
+
 export const BOARD_PREVIEW_LIMIT = 2 * 1024 * 1024;
 export const BOARD_IMAGE_PREVIEW_LIMIT = 32 * 1024 * 1024;
 
@@ -35,6 +37,7 @@ export interface BoardItem {
   title: string;
   summary: string;
   scope: string | null;
+  assetScope: AssetScope;
   replyTo: string | null;
   taskId?: string;
   bot: string | null;
@@ -60,6 +63,7 @@ export interface BoardArtifactMetadata {
   name: string | null;
   title: string;
   scope: string | null;
+  assetScope: AssetScope;
   kind: ArtifactKind;
   sourceType: ArtifactSourceType;
   source: string;

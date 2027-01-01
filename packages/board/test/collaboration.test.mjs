@@ -124,16 +124,22 @@ test("Artifact commands use the registered workspace and keep preview tokens acr
   assert.equal(first.created, true);
   assert.equal((await add()).sandboxPath, first.sandboxPath);
   const views = await json("artifact", "ls");
-  assert.deepEqual(views.map(view => view.id), ["preview"]);
+  assert.deepEqual(views.map(view => view.id), [first.id]);
+  assert.equal(views[0].name, "preview");
+  assert.equal(views[0].assetScope.kind, "workspace");
   assert.ok(requests.includes("GET /api/artifacts"));
   assert.equal(views[0].readToken, undefined);
-  const ask = await json("ask", "--title", "Review", "--artifact", "preview");
-  assert.deepEqual(ask.item.artifacts, ["preview"]);
+  const ask = await json("ask", "--title", "Review", "--artifact", first.id);
+  assert.deepEqual(ask.item.artifacts, [first.id]);
+  drop.route = "NONE";
+  await assert.rejects(json("artifact", "rm", first.id), /referenced by 0 task\(s\) and 1 ask\(s\)/);
+  const removable = await json("artifact", "add", "https://example.test/removable", "--name", "removable");
+  const removeCalls = requests.filter(route => route === "POST /api/artifacts/remove").length;
   drop.route = "POST /api/artifacts/remove";
-  await assert.rejects(json("artifact", "rm", "preview"), /verify/i);
-  assert.equal(requests.filter(route => route === drop.route).length, 1);
-  assert.deepEqual(await json("artifact", "ls", "--no-board"), []);
-  assert.equal((await json("artifact", "ls", "--home", host))[0].id, "other");
+  await assert.rejects(json("artifact", "rm", removable.id), /verify/i);
+  assert.equal(requests.filter(route => route === drop.route).length, removeCalls + 1);
+  assert.deepEqual((await json("artifact", "ls", "--no-board")).map(view => view.id), [first.id]);
+  assert.equal((await json("artifact", "ls", "--home", host))[0].name, "other");
 });
 
 function residentHandler(home) {
@@ -287,6 +293,8 @@ test("explicit, inherited and configured offline commands never probe a running 
   assert.deepEqual(await json("task", "ls"), []);
   assert.equal((await json("artifact", "ls"))[0].id, artifact.id);
   assert.equal((await json("inbox", "reply", ask.id, "--answers-json", "{}", "--no-send")).delivery.status, "pending");
-  assert.equal((await json("artifact", "rm", artifact.id)).boardRunning, false);
+  await assert.rejects(json("artifact", "rm", artifact.id), /referenced by 0 task\(s\) and 1 ask\(s\)/);
+  const removable = await json("artifact", "add", "https://example.test/removable", "--name", "removable", "--no-board");
+  assert.equal((await json("artifact", "rm", removable.id)).boardRunning, false);
   assert.deepEqual(requests, []);
 });

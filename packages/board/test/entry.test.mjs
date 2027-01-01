@@ -30,14 +30,20 @@ test("offline collaboration persists across independent board invocations", t =>
   assert.deepEqual(json("task", "ls"), []);
   const artifact = json("artifact", "add", "https://example.test/preview", "--name", "preview");
   assert.equal(artifact.url, null);
+  assert.match(artifact.id, /^art-/);
+  assert.equal(artifact.name, "preview");
+  assert.equal(artifact.assetScope.kind, "workspace");
   const ask = json("ask", "--title", "Review", "--field", "note:text:Note:required", "--artifact", artifact.id);
   assert.equal(ask.url, null);
   assert.deepEqual(ask.artifacts, [artifact.id]);
   assert.equal(json("inbox", "ls")[0].id, ask.id);
   json("inbox", "reply", ask.id, "--answer", "note=ready", "--no-send");
   assert.deepEqual(json("inbox", "show", ask.id).answers, { note: "ready" });
-  json("artifact", "rm", artifact.id);
-  assert.deepEqual(json("artifact", "ls"), []);
+  assert.throws(() => json("artifact", "rm", artifact.id), /referenced by 0 task\(s\) and 1 ask\(s\)/);
+  assert.equal(json("artifact", "ls")[0].id, artifact.id);
+  const removable = json("artifact", "add", "https://example.test/removable", "--name", "removable");
+  assert.equal(json("artifact", "rm", removable.id).removed, true);
+  assert.deepEqual(json("artifact", "ls").map(entry => entry.id), [artifact.id]);
 });
 
 test("workspace selection is preserved across nested inbox commands", t => {

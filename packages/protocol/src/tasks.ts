@@ -215,6 +215,7 @@ export interface TaskRecord {
   readonly cwd: string;
   readonly status: TaskStatus;
   readonly ownerEpoch: number;
+  readonly revision: number;
   readonly roles: readonly TaskRole[];
   readonly timeline: readonly TaskTimelineEvent[];
   readonly files: readonly string[];

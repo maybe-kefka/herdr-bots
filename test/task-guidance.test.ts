@@ -209,6 +209,40 @@ test("Board session rules keep switching, binding and starter reports in the app
   assert.doesNotMatch(dedicated + owner, /TASK_DIGEST|--no-task/);
 });
 
+test("published guides document explicit v3 migration, protocol 2 negotiation and scoped artifacts", () => {
+  const boardCli = read(assets, "board-cli", "SKILL.md");
+  const docs = {
+    "Board guide": guides["Board guide"],
+    "public Skill": guides["public Skill"],
+    "board-cli": boardCli,
+    "README.md": read(PACKAGE_ROOT, "README.md"),
+    "README.en.md": read(PACKAGE_ROOT, "README.en.md"),
+  };
+  for (const [label, text] of Object.entries(docs)) {
+    for (const stale of ["首次访问存储也会迁移", "首次读库迁移", "First store access also migrates", "First access can initialize SQLite"]) {
+      assert.ok(!text.includes(stale), `${label} still documents implicit migration: ${stale}`);
+    }
+    for (const marker of ["--task-id", "assetScope", "scoped-assets", "link", "409"]) {
+      assert.ok(text.includes(marker), `${label} missing ${marker}`);
+    }
+  }
+  for (const [label, text] of Object.entries({
+    "Board guide": guides["Board guide"],
+    "board-cli": boardCli,
+    "README.md": docs["README.md"],
+    "README.en.md": docs["README.en.md"],
+  })) {
+    for (const marker of ["--dry-run --json", "--fingerprint", "sourceFingerprint", "conflicts", "orphans", "estimatedChanges", "protocolMajor", "revision"]) {
+      assert.ok(text.includes(marker), `${label} missing ${marker}`);
+    }
+  }
+  const adr8 = read(PACKAGE_ROOT, "docs", "adr", "0008-monorepo-and-board-decoupling.md");
+  assert.match(adr8, /ADR 0009 修订/);
+  assert.ok(!adr8.includes("首次打开存储"));
+  const agents = read(PACKAGE_ROOT, "AGENTS.md");
+  assert.ok(agents.includes("ADR 0009") && !agents.includes("首次读库迁移"));
+});
+
 test("published task guidance distinguishes direct Worker asks from Owner decisions and starter reports", () => {
   for (const [label, text] of Object.entries({
     ...guides,

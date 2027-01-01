@@ -41,8 +41,47 @@ export function artifactEntryUrl(artifact: ArtifactView, relativePath: string): 
   return `${base}${relativePath.split("/").map(segment => encodeURIComponent(segment)).join("/")}`;
 }
 
+export function artifactAssetScopeLabel(artifact: Pick<ArtifactView, "assetScope">): string {
+  return artifact.assetScope.kind === "task"
+    ? `task:${artifact.assetScope.taskId}`
+    : `workspace:${artifact.assetScope.workspaceId}`;
+}
+
+export function artifactScopeLabels(artifact: Pick<ArtifactView, "assetScope" | "scope">): string[] {
+  const labels = [artifactAssetScopeLabel(artifact)];
+  if (artifact.scope) labels.push(artifact.scope);
+  return labels;
+}
+
 export function artifactScopes(artifacts: ArtifactView[]): string[] {
-  return [...new Set(artifacts.map(item => item.scope).filter((scope): scope is string => Boolean(scope)))].sort();
+  return [...new Set(artifacts.flatMap(artifact => artifactScopeLabels(artifact)))].sort();
+}
+
+export interface ArtifactReferenceCounts {
+  tasks: number;
+  asks: number;
+  total: number;
+}
+
+export function artifactReferenceConflict(error: unknown): ArtifactReferenceCounts | null {
+  if (!error || typeof error !== "object") return null;
+  const candidate = error as {
+    status?: unknown; code?: unknown; details?: unknown; references?: unknown;
+  };
+  if (candidate.status !== 409 || candidate.code !== "artifact_referenced") return null;
+  const details = candidate.details && typeof candidate.details === "object"
+    ? candidate.details as { references?: unknown }
+    : null;
+  const raw = details?.references ?? candidate.references;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const counts = raw as Record<string, unknown>;
+  if (typeof counts.tasks !== "number" || typeof counts.asks !== "number" || typeof counts.total !== "number") return null;
+  return { tasks: counts.tasks, asks: counts.asks, total: counts.total };
+}
+
+export function artifactReferenceConflictMessage(counts: ArtifactReferenceCounts): string {
+  return `无法删除制品：仍被 ${counts.tasks} 个 Task 与 ${counts.asks} 个 Ask 引用` +
+    `（共 ${counts.total} 处），未删除。请先解除引用后再试。`;
 }
 
 export function filterArtifacts(
@@ -52,9 +91,13 @@ export function filterArtifacts(
   const query = options.query.trim().toLowerCase();
   return sortArtifacts(artifacts).filter(artifact => {
     if (options.workspace !== "all" && artifact.home !== options.workspace && artifact.workspace !== options.workspace) return false;
-    if (options.scope !== "all" && artifact.scope !== options.scope) return false;
+    if (options.scope !== "all" && artifact.scope !== options.scope
+      && artifactAssetScopeLabel(artifact) !== options.scope) return false;
     if (!query) return true;
-    const haystack = [artifact.id, artifact.name ?? "", artifact.title, artifact.scope ?? "", artifact.kind, artifact.source].join(" ").toLowerCase();
+    const haystack = [
+      artifact.id, artifact.name ?? "", artifact.title, artifact.scope ?? "",
+      artifactAssetScopeLabel(artifact), artifact.kind, artifact.source,
+    ].join(" ").toLowerCase();
     return haystack.includes(query);
   });
 }

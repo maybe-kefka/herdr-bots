@@ -4,6 +4,9 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { createBoardItem } from "@herdr-bots/collab/asks";
+import { createTaskRecord } from "@herdr-bots/collab/tasks";
+import { readTaskOrNull } from "@herdr-bots/collab/storage";
+import { withBoardDatabase } from "./support/board-database.ts";
 import { api } from "./support/task-feed-ui.ts";
 import { createOfflineUi, waitFor } from "./support/offline-ui-harness.mjs";
 
@@ -20,6 +23,22 @@ function launchTerminal(_kind: string, target: string) {
 }
 
 
+
+function orphanAsk(targetHome: string, title: string, taskId: string) {
+  if (!readTaskOrNull(targetHome, taskId)) {
+    createTaskRecord({
+      home: targetHome, id: taskId, title: "Placeholder", workspace: targetHome, cwd: targetHome, source: "cli",
+      owner: { name: "helper", workspace: targetHome, session: "resident", terminalId: null },
+    });
+  }
+  const item = createBoardItem({ home: targetHome, title, taskId });
+  withBoardDatabase(targetHome, db => {
+    db.exec("PRAGMA foreign_keys=OFF");
+    db.prepare("DELETE FROM tasks WHERE id=?").run(taskId);
+    db.exec("PRAGMA foreign_keys=ON");
+  });
+  return item;
+}
 
 function setupHandlers(fixture: Awaited<ReturnType<typeof createOfflineUi>>) {
   const home = fixture.work;
@@ -124,8 +143,8 @@ test("the inbox keeps unavailable task links local and omits them for standalone
   setupHandlers(fixture);
   await waitFor("connected SSE", () => env.findByAttribute("data-sse-status", "connected"));
   const task = await createTask(fixture);
-  const foreign = createBoardItem({ home, title: "其他工作区的征询", taskId: task.id });
-  const missing = createBoardItem({ home: work, title: "任务已移除", taskId: "task-missing" });
+  const foreign = orphanAsk(home, "其他工作区的征询", task.id);
+  const missing = orphanAsk(work, "任务已移除", "task-missing");
   const standalone = createBoardItem({ home: work, title: "独立征询" });
   const registered = await api(fixture, "/api/workspaces/register", { method: "POST", body: { home } });
   assert.equal(registered.status, 200, registered.text);

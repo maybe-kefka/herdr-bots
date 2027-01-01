@@ -1,4 +1,6 @@
 import { api, ApiError, boardRequest, boardResourceUrl } from "./client.js";
+import { isArtifactView } from "@herdr-bots/protocol/responses";
+import { isAssetScope } from "@herdr-bots/protocol/asset-scope";
 import type {
   FsFilePreviewResponse, FsTreeResponse, FsWatchResponse,
 } from "@herdr-bots/protocol/fs-tree";
@@ -130,8 +132,17 @@ export interface ArtifactSnapshot<T> {
   reason?: "reset" | "update";
 }
 
+export function fetchBoardHealth(): Promise<unknown> {
+  return api<unknown>("/api/health");
+}
+
 export function fetchArtifactsSnapshot<T = unknown>(): Promise<ArtifactSnapshot<T>> {
-  return api("/api/artifacts");
+  return api<ArtifactSnapshot<unknown>>("/api/artifacts").then(data => {
+    if (!data || !Array.isArray(data.artifacts) || !data.artifacts.every(isArtifactView)) {
+      throw new Error("Invalid Board artifacts response: expected v3 artifact views with assetScope");
+    }
+    return data as ArtifactSnapshot<T>;
+  });
 }
 
 export function fetchArtifactEntries<T = unknown>(home: string, id: string): Promise<{ id: string; home: string; entries: T[] }> {
@@ -214,7 +225,15 @@ export function fetchItemsSnapshot<T extends BoardItemLike>(): Promise<{
   lifecycle?: unknown;
   reason?: "reset" | "update";
 }> {
-  return api("/api/items");
+  return api<{
+    hostHome: string; workspaces: string[]; items: T[]; lifecycle?: unknown; reason?: "reset" | "update";
+  }>("/api/items").then(data => {
+    const items = Array.isArray(data?.items) ? data.items : null;
+    if (!items || !items.every(item => isAssetScope((item as { assetScope?: unknown }).assetScope))) {
+      throw new Error("Invalid Board items response: expected v3 items with assetScope");
+    }
+    return data;
+  });
 }
 
 export function fetchTerminalsSnapshot<T extends BoardTerminalLike>(scope = "all"): Promise<{

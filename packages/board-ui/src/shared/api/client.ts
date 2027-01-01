@@ -1,14 +1,17 @@
 import { FetchEvents } from "./events.js";
+export { boardHealthIssue, boardProtocolCompatible, boardProtocolIssue, boardWebEnabled } from "./protocol.js";
 
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string | null;
+  readonly details: Record<string, unknown> | null;
 
-  constructor(message: string, status: number, code: string | null = null) {
+  constructor(message: string, status: number, code: string | null = null, details: Record<string, unknown> | null = null) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.code = code;
+    this.details = details;
   }
 }
 
@@ -135,11 +138,13 @@ export async function api<T>(path: string, options: ApiOptions = {}): Promise<T>
     data = null;
   }
   if (!response.ok) {
-    const record = data as { error?: string; code?: unknown } | null;
+    const record = data && typeof data === "object" && !Array.isArray(data) ? data as Record<string, unknown> : null;
+    const message = typeof record?.error === "string" && record.error ? record.error : `HTTP ${response.status}`;
     throw new ApiError(
-      record?.error || `HTTP ${response.status}`,
+      message,
       response.status,
       typeof record?.code === "string" ? record.code : null,
+      record,
     );
   }
   return data as T;

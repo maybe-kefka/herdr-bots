@@ -1,10 +1,13 @@
 import { randomBytes } from "node:crypto";
 import { basename, resolve } from "node:path";
+import type { AssetScope } from "@herdr-bots/protocol/asset-scope";
+import { isAssetScope } from "@herdr-bots/protocol/asset-scope";
 import type { ArtifactKind, ArtifactSourceType, BoardArtifactView } from "@herdr-bots/protocol/types";
 import {
   artifactExists, artifactIsDirectory, canonicalSource, classifyLocalTarget,
 } from "../../adapters/artifact-files.js";
 import { commitArtifact, deleteArtifact, listStoredArtifacts, readStoredArtifact } from "../../adapters/sqlite/assets.js";
+import { workspaceIdFor } from "../../adapters/workspace-identity.js";
 import { ArtifactError } from "../../model/errors.js";
 import { ARTIFACT_ID_PATTERN, ARTIFACT_NAME_PATTERN } from "../../model/artifacts.js";
 import type { BoardArtifact } from "../../model/records.js";
@@ -48,6 +51,8 @@ interface AddArtifactOptions {
   scope?: string | null;
   entry?: string | null;
   cwd?: string;
+  assetScope?: AssetScope;
+  artifactHome?: string;
 }
 
 interface AddArtifactResult {
@@ -117,32 +122,39 @@ export function addArtifact(options: AddArtifactOptions): AddArtifactResult {
     kind = classified.kind;
     entry = classified.entry;
   }
-  return commitArtifact(home, name, existing => {
+  const requestedScope = options.assetScope ?? { kind: "workspace", workspaceId: workspaceIdFor(home) };
+  if (!isAssetScope(requestedScope)) {
+    throw new ArtifactError("Invalid artifact asset scope", 400);
+  }
+  return commitArtifact(home, requestedScope, name, existing => {
     const now = new Date().toISOString();
-    const id = name ?? newArtifactId();
     const defaultTitle = sourceType === "url"
       ? new URL(source).hostname + (new URL(source).pathname !== "/" ? new URL(source).pathname : "")
       : basename(source);
     return {
-      id,
+      id: existing?.id ?? newArtifactId(),
       name,
       title: titleOpt || existing?.title || defaultTitle,
       scope: scopeProvided ? (scopeOpt || null) : (existing?.scope ?? null),
+      assetScope: existing?.assetScope ?? requestedScope,
       kind,
       sourceType,
       source,
       entry,
       readToken: sourceType === "local" ? (existing?.sourceType === "local" && existing.readToken ? existing.readToken : newReadToken()) : null,
-      home,
+      home: existing?.home ?? options.artifactHome ?? home,
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
     };
   });
 }
 
+export function compareArtifactOrder(a: BoardArtifact, b: BoardArtifact): number {
+  return b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id);
+}
+
 export function listArtifacts(home: string): BoardArtifact[] {
-  const result = listStoredArtifacts(home);
-  return result.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id));
+  return listStoredArtifacts(home).sort(compareArtifactOrder);
 }
 
 export function removeArtifact(home: string, id: string): BoardArtifact {

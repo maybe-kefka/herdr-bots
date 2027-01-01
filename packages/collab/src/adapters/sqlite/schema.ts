@@ -1,36 +1,150 @@
-export type Table = "tasks" | "items" | "artifacts" | "active_task_contexts" | "workspaces" | "delivery_queue";
+export const SCHEMA_VERSION = 3;
 
-export const schema = [
-  `CREATE TABLE tasks (
-    id TEXT PRIMARY KEY, data TEXT NOT NULL CHECK(json_valid(data)),
-    status TEXT AS (data ->> '$.status') STORED NOT NULL,
-    owner_epoch INTEGER AS (data ->> '$.ownerEpoch') STORED NOT NULL,
-    updated_at TEXT AS (data ->> '$.updatedAt') STORED NOT NULL
-  ) STRICT;`,
-  "CREATE INDEX tasks_status ON tasks(status);",
-  "CREATE INDEX tasks_epoch ON tasks(owner_epoch);",
-  "CREATE INDEX tasks_updated ON tasks(updated_at);",
+export type LegacyTable = "tasks" | "items" | "artifacts" | "active_task_contexts" | "workspaces" | "delivery_queue";
 
-  ...["items", "artifacts", "active_task_contexts", "workspaces"].map(name =>
-    `CREATE TABLE ${name} (id TEXT PRIMARY KEY, data TEXT NOT NULL CHECK(json_valid(data))) STRICT;`),
+export const v3Tables = [
+  "workspaces", "registry", "tasks", "asks", "artifacts", "task_artifacts", "ask_artifacts", "task_files",
+  "active_task_contexts", "delivery_queue", "delivery_batches", "legacy_imports", "legacy_archive",
+] as const;
 
-  `CREATE TABLE delivery_queue (
-    seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE,
-    data TEXT NOT NULL CHECK(json_valid(data)), target TEXT AS (data ->> '$.target') STORED NOT NULL,
-    status TEXT NOT NULL DEFAULT 'queued'
-  ) STRICT;`,
-  "CREATE INDEX delivery_pending ON delivery_queue(status,target,seq);",
 
-  "CREATE TABLE legacy_imports (table_name TEXT, id TEXT, hash TEXT NOT NULL, PRIMARY KEY(table_name,id)) STRICT;",
-  "CREATE TABLE legacy_archive (source TEXT PRIMARY KEY, hash TEXT NOT NULL, backup TEXT NOT NULL) STRICT;",
-  "PRAGMA user_version = 1;",
+const scopeColumns = [
+  "",
+  "  scope_kind TEXT NOT NULL CHECK(scope_kind IN ('workspace','task')),",
+  "  scope_id TEXT NOT NULL CHECK(length(scope_id)>0),",
+  "  workspace_ref TEXT GENERATED ALWAYS AS (CASE WHEN scope_kind='workspace' THEN scope_id END) VIRTUAL REFERENCES workspaces(id),",
+  "  task_ref TEXT GENERATED ALWAYS AS (CASE WHEN scope_kind='task' THEN scope_id END) VIRTUAL REFERENCES tasks(id),",
 ].join("\n");
 
-export const batchSchema = `
-  CREATE TABLE delivery_batches (
-    head_id TEXT PRIMARY KEY REFERENCES delivery_queue(id), digest TEXT NOT NULL,
-    task_id TEXT NOT NULL, owner_epoch INTEGER NOT NULL, target TEXT NOT NULL,
-    members TEXT NOT NULL CHECK(json_type(members) = 'array')
-  ) STRICT;
-  CREATE INDEX delivery_batch_digest ON delivery_batches(digest);
-  PRAGMA user_version = 2;`;
+// Tables shared by v2 and v3 stay in place during migration.
+const retainedSchema = [
+  [
+    "CREATE TABLE IF NOT EXISTS active_task_contexts (",
+    "    id TEXT PRIMARY KEY NOT NULL, data TEXT NOT NULL CHECK(json_valid(data))",
+    "  ) STRICT;",
+  ].join("\n"),
+  [
+    "CREATE TABLE IF NOT EXISTS delivery_queue (",
+    "    seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE,",
+    "    data TEXT NOT NULL CHECK(json_valid(data)), target TEXT AS (data ->> '$.target') STORED NOT NULL,",
+    "    status TEXT NOT NULL DEFAULT 'queued'",
+    "  ) STRICT;",
+  ].join("\n"),
+  "CREATE INDEX IF NOT EXISTS delivery_pending ON delivery_queue(status,target,seq);",
+  [
+    "CREATE TABLE IF NOT EXISTS delivery_batches (",
+    "    head_id TEXT PRIMARY KEY NOT NULL REFERENCES delivery_queue(id), digest TEXT NOT NULL,",
+    "    task_id TEXT NOT NULL, owner_epoch INTEGER NOT NULL, target TEXT NOT NULL,",
+    "    members TEXT NOT NULL CHECK(json_type(members) = 'array')",
+    "  ) STRICT;",
+  ].join("\n"),
+  "CREATE INDEX IF NOT EXISTS delivery_batch_digest ON delivery_batches(digest);",
+  "CREATE TABLE IF NOT EXISTS legacy_imports (table_name TEXT, id TEXT, hash TEXT NOT NULL, PRIMARY KEY(table_name,id)) STRICT;",
+  "CREATE TABLE IF NOT EXISTS legacy_archive (source TEXT PRIMARY KEY, hash TEXT NOT NULL, backup TEXT NOT NULL) STRICT;",
+].join("\n");
+
+const v3CoreSchema = [
+  "",
+  "  CREATE TABLE workspaces (",
+  "    id TEXT PRIMARY KEY NOT NULL,",
+  "    canonical_path TEXT NOT NULL UNIQUE,",
+  "    registered INTEGER NOT NULL CHECK(registered IN (0,1)),",
+  "    created_at TEXT NOT NULL,",
+  "    updated_at TEXT NOT NULL",
+  "  ) STRICT;",
+  "",
+  "  CREATE TABLE registry (",
+  "    host_id TEXT PRIMARY KEY NOT NULL REFERENCES workspaces(id),",
+  "    default_id TEXT REFERENCES workspaces(id),",
+  "    configured_default TEXT,",
+  "    default_missing_path TEXT,",
+  "    updated_at TEXT NOT NULL",
+  "  ) STRICT;",
+  "",
+  "  CREATE TABLE tasks (",
+  "    id TEXT PRIMARY KEY NOT NULL,",
+  "    workspace_id TEXT NOT NULL REFERENCES workspaces(id),",
+  "    data TEXT NOT NULL CHECK(json_valid(data)),",
+  "    status TEXT AS (data ->> '$.status') STORED NOT NULL,",
+  "    owner_epoch INTEGER AS (data ->> '$.ownerEpoch') STORED NOT NULL,",
+  "    updated_at TEXT AS (data ->> '$.updatedAt') STORED NOT NULL,",
+  "    revision INTEGER NOT NULL CHECK(revision >= 1)",
+  "  ) STRICT;",
+  "  CREATE INDEX tasks_status ON tasks(status);",
+  "  CREATE INDEX tasks_epoch ON tasks(owner_epoch);",
+  "  CREATE INDEX tasks_updated ON tasks(updated_at);",
+  "  CREATE INDEX tasks_workspace ON tasks(workspace_id);",
+  "",
+  "  CREATE TABLE asks (",
+  "    id TEXT PRIMARY KEY NOT NULL,",
+  "    " + scopeColumns,
+  "    status TEXT NOT NULL CHECK(status IN ('open','answered')),",
+  "    asker_role_id TEXT CHECK(asker_role_id IS NULL OR length(asker_role_id)>0),",
+  "    asked_epoch INTEGER CHECK(asked_epoch IS NULL OR asked_epoch >= 1),",
+  "    reply_to TEXT,",
+  "    created_at TEXT NOT NULL,",
+  "    answered_at TEXT,",
+  "    updated_at TEXT,",
+  "    fields TEXT NOT NULL CHECK(json_valid(fields)),",
+  "    answers TEXT CHECK(answers IS NULL OR json_valid(answers)),",
+  "    delivery TEXT NOT NULL CHECK(json_valid(delivery)),",
+  "    data TEXT NOT NULL CHECK(json_valid(data)),",
+  "    CHECK ((scope_kind='task' AND asker_role_id IS NOT NULL AND asked_epoch IS NOT NULL)",
+  "      OR (scope_kind='workspace' AND asker_role_id IS NULL AND asked_epoch IS NULL))",
+  "  ) STRICT;",
+  "  CREATE INDEX asks_scope ON asks(scope_kind, scope_id, status, created_at DESC, id);",
+  "  CREATE INDEX asks_status ON asks(status, created_at DESC, id);",
+  "",
+  "  CREATE TABLE artifacts (",
+  "    id TEXT PRIMARY KEY NOT NULL,",
+  "    " + scopeColumns,
+  "    name TEXT CHECK(name IS NULL OR (",
+  "      length(name) BETWEEN 1 AND 64 AND name NOT GLOB '*[^a-z0-9_-]*' AND substr(name,1,1) GLOB '[a-z0-9]'",
+  "    )),",
+  "    title TEXT NOT NULL,",
+  "    scope TEXT,",
+  "    kind TEXT NOT NULL CHECK(kind IN ('html','images','markdown','file','url')),",
+  "    source_type TEXT NOT NULL CHECK(source_type IN ('local','url')),",
+  "    source TEXT NOT NULL CHECK(length(source)>0),",
+  "    entry TEXT,",
+  "    read_token TEXT,",
+  "    home TEXT NOT NULL,",
+  "    created_at TEXT NOT NULL,",
+  "    updated_at TEXT NOT NULL,",
+  "    CHECK ((kind='url') = (source_type='url')),",
+  "    CHECK (source_type='url' OR (read_token IS NOT NULL AND length(read_token)>0))",
+  "  ) STRICT;",
+  "  CREATE INDEX artifacts_scope ON artifacts(scope_kind, scope_id, updated_at DESC, id);",
+  "  CREATE INDEX artifacts_updated ON artifacts(updated_at DESC, id);",
+  "  CREATE UNIQUE INDEX artifacts_scope_name ON artifacts(scope_kind, scope_id, name) WHERE name IS NOT NULL;",
+  "",
+  "  CREATE TABLE task_artifacts (",
+  "    task_id TEXT NOT NULL REFERENCES tasks(id),",
+  "    artifact_id TEXT NOT NULL REFERENCES artifacts(id),",
+  "    PRIMARY KEY(task_id, artifact_id)",
+  "  ) STRICT;",
+  "  CREATE INDEX task_artifacts_artifact ON task_artifacts(artifact_id);",
+  "",
+  "  CREATE TABLE ask_artifacts (",
+  "    ask_id TEXT NOT NULL REFERENCES asks(id),",
+  "    artifact_id TEXT NOT NULL REFERENCES artifacts(id),",
+  "    PRIMARY KEY(ask_id, artifact_id)",
+  "  ) STRICT;",
+  "  CREATE INDEX ask_artifacts_artifact ON ask_artifacts(artifact_id);",
+  "",
+  "  CREATE TABLE task_files (",
+  "    task_id TEXT NOT NULL REFERENCES tasks(id),",
+  "    storage_name TEXT NOT NULL CHECK(length(storage_name)>0),",
+  "    kind TEXT NOT NULL CHECK(kind IN ('upload','reference')),",
+  "    event_id TEXT CHECK(event_id IS NULL OR length(event_id)>0),",
+  "    display_name TEXT,",
+  "    mime TEXT,",
+  "    position INTEGER NOT NULL CHECK(position >= 0),",
+  "    PRIMARY KEY(task_id, storage_name)",
+  "  ) STRICT;",
+  "  CREATE INDEX task_files_event ON task_files(task_id, event_id);",
+  "",
+].join("\n");
+
+export const schema = [retainedSchema, v3CoreSchema, `PRAGMA user_version = ${SCHEMA_VERSION};`].join("\n");
+export const V3_CORE_SCHEMA = v3CoreSchema;

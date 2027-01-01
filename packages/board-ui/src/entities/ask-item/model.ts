@@ -47,6 +47,12 @@ export function itemKey(item: Pick<BoardItem, "home" | "id">): string {
   return `${item.home}|${item.id}`;
 }
 
+export function itemAssetScopeLabel(item: Pick<BoardItem, "assetScope">): string {
+  return item.assetScope.kind === "task"
+    ? `task:${item.assetScope.taskId}`
+    : `workspace:${item.assetScope.workspaceId}`;
+}
+
 export function deliveryStatus(item: BoardItem): BoardItem["delivery"]["status"] {
   return item.delivery?.status ?? "pending";
 }

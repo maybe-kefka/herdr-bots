@@ -1,7 +1,13 @@
+import { isAssetScope, type AssetScope } from "@herdr-bots/protocol/asset-scope";
 import { isTaskId } from "@herdr-bots/protocol/tasks";
 import { isRecord, type BoardItem } from "@herdr-bots/protocol/types";
 import { validateAnswers, validateFields } from "@herdr-bots/protocol/fields";
 import type { BoardArtifact, TerminalState } from "../model/records.js";
+import { workspaceIdFor } from "./workspace-identity.js";
+
+function workspaceScopeFor(home: string): AssetScope {
+  return { kind: "workspace", workspaceId: workspaceIdFor(home) };
+}
 
 export function validState(raw: unknown): raw is TerminalState {
   if (!isRecord(raw) || !isRecord(raw.selection) || !isRecord(raw.read)) return false;
@@ -23,15 +29,20 @@ export function parseArtifact(home: string, raw: unknown): BoardArtifact | null 
   if (sourceType !== "url" && sourceType !== "local") return null;
   if ((kind === "url") !== (sourceType === "url")) return null;
   if (sourceType === "local" && (typeof readToken !== "string" || !readToken)) return null;
+  const rawScope = raw.assetScope;
+  if (rawScope !== undefined && !isAssetScope(rawScope)) return null;
+  const homeValue = typeof raw.home === "string" ? raw.home : home;
+  const assetScope: AssetScope = rawScope ?? workspaceScopeFor(homeValue);
   return {
     id: raw.id,
     name: typeof raw.name === "string" ? raw.name : null,
     title: raw.title,
     scope: typeof raw.scope === "string" ? raw.scope : null,
+    assetScope,
     kind, sourceType, source: raw.source,
     entry: typeof raw.entry === "string" ? raw.entry : null,
     readToken: sourceType === "local" && typeof readToken === "string" ? readToken : null,
-    home: typeof raw.home === "string" ? raw.home : home,
+    home: homeValue,
     createdAt: raw.createdAt,
     updatedAt: raw.updatedAt,
   };
@@ -70,8 +81,8 @@ function validForm(fields: unknown, answers: unknown): boolean {
   }
 }
 
-export function isCommandItem(value: unknown): value is BoardItem {
-  return isRecord(value) && typeof value.id === "string" && value.id.length > 0 &&
+function itemBaseValid(value: Record<string, unknown>): boolean {
+  return typeof value.id === "string" && value.id.length > 0 &&
     typeof value.home === "string" && typeof value.title === "string" && typeof value.summary === "string" &&
     nullableString(value.scope) && nullableString(value.replyTo) && nullableString(value.bot) &&
     nullableString(value.team) && nullableString(value.role) && nullableString(value.runId) &&
@@ -79,6 +90,37 @@ export function isCommandItem(value: unknown): value is BoardItem {
     typeof value.createdAt === "string" && optionalStrings(value, ["updatedAt", "answeredAt"]) &&
     stringList(value.files) && (value.artifacts === undefined || stringList(value.artifacts)) &&
     validDelivery(value.delivery) && validForm(value.fields, value.answers);
+}
+
+export function isCommandItem(value: unknown): value is BoardItem {
+  if (!isRecord(value) || !itemBaseValid(value) || !isAssetScope(value.assetScope)) return false;
+  if (value.assetScope.kind === "task") return value.taskId === value.assetScope.taskId;
+  return value.taskId === undefined;
+}
+
+// Legacy v0/v1/v2 JSON may lack assetScope; derive it from taskId or the item's home workspace.
+export function normalizeBoardItem(value: unknown, fallbackHome?: string): BoardItem | null {
+  if (!isRecord(value) || !itemBaseValid(value)) return null;
+  let assetScope: AssetScope;
+  if (value.assetScope !== undefined) {
+    if (!isAssetScope(value.assetScope)) return null;
+    assetScope = value.assetScope;
+  } else if (value.taskId !== undefined) {
+    if (typeof value.taskId !== "string" || !isTaskId(value.taskId)) return null;
+    assetScope = { kind: "task", taskId: value.taskId };
+  } else {
+    const rawHome: unknown = value.home;
+    const home = typeof rawHome === "string" && rawHome.trim().length > 0 ? rawHome : fallbackHome;
+    if (!home) return null;
+    assetScope = workspaceScopeFor(home);
+  }
+  if (assetScope.kind === "task") {
+    const next: Record<string, unknown> = { ...value, assetScope, taskId: assetScope.taskId };
+    return isCommandItem(next) ? next : null;
+  }
+  const { taskId: _dropped, ...rest } = value;
+  const next: Record<string, unknown> = { ...rest, assetScope };
+  return isCommandItem(next) ? next : null;
 }
 
 export function validItem(value: unknown): value is BoardItem {

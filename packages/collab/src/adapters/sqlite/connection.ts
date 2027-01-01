@@ -1,12 +1,14 @@
-import { chmodSync, existsSync, mkdirSync } from "node:fs";
+import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { isRecord } from "@herdr-bots/protocol/types";
 import { boardPaths, sameBoardHome } from "../paths.js";
 import { isPidAlive, readJsonFile } from "../io.js";
 import { scanLegacy } from "../migrations/import-json.js";
-import { archiveLegacy, importLegacy, type Migration } from "../migrations/verify.js";
-import { batchSchema, schema } from "./schema.js";
+import { archiveLegacy } from "../migrations/verify.js";
+import { schema, SCHEMA_VERSION } from "./schema.js";
+import { ensureHostWorkspace } from "./workspaces-store.js";
 
 // Only synchronous nested calls share a handle. Closing at the outer boundary also
 // releases WAL resources when a registered workspace is removed or replaced.
@@ -15,11 +17,16 @@ const BUSY_TIMEOUT_MS = 5000;
 const WAL_RETRY_MS = 10;
 const SQLITE_BUSY = 5;
 const SQLITE_BUSY_RECOVERY = 261;
+const MIGRATE_HINT = `Preview with "board migrate --dry-run --json", then run "board migrate --json".`;
+
+function migrationError(detail: string): Error {
+  return Object.assign(new Error(`${detail} ${MIGRATE_HINT}`), { code: "BOARD_MIGRATION_REQUIRED" });
+}
 
 // First openers can contend on the journal switch. Existing WAL databases can
 // also report SQLITE_BUSY_RECOVERY while another connection rebuilds the WAL index.
 // Retry only the journal switch, before any migration or caller transition runs.
-function enableWal(db: DatabaseSync) {
+export function enableWal(db: DatabaseSync) {
   const deadline = performance.now() + BUSY_TIMEOUT_MS;
   for (;;) {
     try { return db.exec("PRAGMA journal_mode=WAL"); }
@@ -44,15 +51,39 @@ export function keepBoardWalOpen(home: string): () => void {
   }
 }
 
-export function migrateBoard(home: string, dryRun = false) {
-  if (dryRun) return scanLegacy(home, true).report;
-  return withDatabase(home, (_db, migration) => {
-    if (!migration) throw new Error("Cannot migrate inside a Board transaction");
-    return migration.report;
-  }, true);
+export function readDatabaseVersion(database: string): number | null {
+  if (!existsSync(database)) return null;
+  const header = Buffer.alloc(100);
+  const fd = openSync(database, "r");
+  let length = 0;
+  try { length = readSync(fd, header, 0, 100, 0); }
+  finally { closeSync(fd); }
+  if (length === 0) return 0;
+  if (length < 100 || header.subarray(0, 16).toString("latin1") !== "SQLite format 3\0") {
+    throw migrationError(`Board database is not a readable SQLite v${SCHEMA_VERSION} store: ${database}.`);
+  }
+  const mainVersion = header.readUInt32BE(60);
+  const wal = database + "-wal";
+  if (mainVersion === SCHEMA_VERSION || !existsSync(wal) || statSync(wal).size === 0) return mainVersion;
+  // A committed WAL frame can carry a newer user_version than the main header.
+  const temp = mkdtempSync(join(tmpdir(), "board-version-"));
+  try {
+    const copy = join(temp, "board.db");
+    copyFileSync(database, copy);
+    copyFileSync(wal, copy + "-wal");
+    const db = new DatabaseSync(copy);
+    try { return Number(db.prepare("PRAGMA user_version").get()?.user_version ?? mainVersion); }
+    finally { db.close(); }
+  } finally { rmSync(temp, { recursive: true, force: true }); }
 }
 
-function requireLegacyBoardStopped(home: string, serverFile: string): void {
+function hasLegacySource(home: string): boolean {
+  const scan = scanLegacy(home, true);
+  return scan.files.size > 0 || scan.rows.size > 0
+    || scan.report.skipped.length > 0 || scan.report.warnings.length > 0;
+}
+
+export function requireLegacyBoardStopped(home: string, serverFile: string): void {
   const server = readJsonFile(serverFile);
   if (isRecord(server) && typeof server.home === "string" && sameBoardHome(server.home, home)
     && typeof server.pid === "number" && isPidAlive(server.pid)) {
@@ -60,56 +91,77 @@ function requireLegacyBoardStopped(home: string, serverFile: string): void {
   }
 }
 
-export function withDatabase<T>(home: string, run: (db: DatabaseSync, migration?: Migration) => T, manual = false): T {
-  const { dir, database } = boardPaths(home);
-  const serverFile = join(dir, "server.json");
-  const current = active.get(database);
-  if (current) return run(current);
-  if (!existsSync(database)) requireLegacyBoardStopped(home, serverFile);
+function configure(db: DatabaseSync): void {
+  db.exec(`PRAGMA busy_timeout=${BUSY_TIMEOUT_MS}; PRAGMA foreign_keys=ON; PRAGMA synchronous=NORMAL`);
+}
+
+function createDatabase(home: string, database: string, dir: string): DatabaseSync {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(database);
   try {
     if (process.platform !== "win32") chmodSync(database, 0o600);
     enableWal(db);
-    db.exec(`PRAGMA busy_timeout=${BUSY_TIMEOUT_MS}; PRAGMA foreign_keys=ON; PRAGMA synchronous=NORMAL`);
-    const version = () => db.prepare("PRAGMA user_version").get()?.user_version;
-    let migration: Migration | undefined;
-    function checkVersion() {
-      if (version() !== 2) throw new Error(`Unsupported Board database version ${version()}`);
+    configure(db);
+    transaction(db, () => {
+      db.exec(schema);
+      ensureHostWorkspace(db, home);
+    });
+    return db;
+  } catch (error) {
+    db.close();
+    rmSync(database, { force: true });
+    rmSync(database + "-wal", { force: true });
+    rmSync(database + "-shm", { force: true });
+    throw error;
+  }
+}
+
+function openExisting(database: string): DatabaseSync {
+  const version = readDatabaseVersion(database);
+  if (version !== SCHEMA_VERSION) {
+    throw migrationError(`Unsupported Board database version ${String(version)}; this Board requires SQLite schema v${SCHEMA_VERSION}.`);
+  }
+  const db = new DatabaseSync(database);
+  try {
+    enableWal(db);
+    configure(db);
+    const actual = db.prepare("PRAGMA user_version").get()?.user_version;
+    if (actual !== SCHEMA_VERSION) {
+      throw migrationError(`Unsupported Board database version ${String(actual)}; this Board requires SQLite schema v${SCHEMA_VERSION}.`);
     }
-    if (version() !== 2 || manual) {
-      transaction(db, () => {
-        const first = version() === 0;
-        if (first) {
-          // An interrupted first open can leave a database file without a schema.
-          requireLegacyBoardStopped(home, serverFile);
-          db.exec(schema);
-        }
-        if (version() === 1) db.exec(batchSchema);
-        checkVersion();
-        if (first || manual) {
-          migration = scanLegacy(home, false);
-          importLegacy(db, migration);
-        }
-      });
-    } else checkVersion();
-    // Serialize scans and archivers across processes, but never rename a source
-    // until the entire import and its archive manifest have committed.
+    return db;
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+}
+
+export function withDatabase<T>(home: string, run: (db: DatabaseSync) => T): T {
+  const { dir, database } = boardPaths(home);
+  const current = active.get(database);
+  if (current) return run(current);
+  let db: DatabaseSync;
+  if (!existsSync(database)) {
+    if (hasLegacySource(home)) {
+      throw migrationError("Legacy Board JSON files require an explicit migration before opening this workspace.");
+    }
+    db = createDatabase(home, database, dir);
+  } else {
+    db = openExisting(database);
+  }
+  try {
     if (db.prepare("SELECT 1 FROM legacy_archive LIMIT 1").get()) {
-      transaction(db, () => archiveLegacy(db, home, migration));
-    }
-    if (!manual && migration) {
-      for (const warning of migration.report.warnings) console.warn(`Board migration: ${warning}`);
+      transaction(db, () => archiveLegacy(db, home));
     }
     active.set(database, db);
-    return run(db, migration);
+    return run(db);
   } finally {
     active.delete(database);
     db.close();
   }
 }
 
-function transaction<T>(db: DatabaseSync, write: () => T): T {
+export function transaction<T>(db: DatabaseSync, write: () => T): T {
   const nested = db.isTransaction;
   db.exec(nested ? "SAVEPOINT nested" : "BEGIN IMMEDIATE");
   try {

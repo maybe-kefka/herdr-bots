@@ -18,7 +18,7 @@ supervisor 对话、授权、验收（`--bg --async`），coordinator 任 iterat
    常驻 Owner 收 `[TASK_DIGEST]` 用 `board task use <id>` 切入，stale 时重选或单次传 `--task-id`。需决策用 `board ask --field`，独占 Owner 和当届运行中 Worker 继承 `$BOTS_TASK_ID`。进展用 `board task reply --message`，阶段或最终交付用 `--result`。已读仍待回应，逐项 `--ack <eventId>`（ADR 0006）。
 8. **Board 单实例与防停转**　纯编排仅注入 `bots`/`bots-cli`。Owner 与绑定 Worker 另有 `board`/`board-cli`。Owner 用 `board task run`/`board task team`，Worker 用 `board reply`，验收后 `board close`。`board ask`/`board inbox`/`board artifact`/`board task` 用已运行 API，离线共享 `.herdr-bots/runtime/board/board.db`。仅协作命令用 `--no-board`/`board: false`/`BOTS_NO_BOARD=1` 跳过发现连接。断线先核实写入。`board start --api-only` 提供 HTTP/SSE。后台 `--no-parent --outlive-parent --no-notify --rm`。前台保留宿主 `kind`，退出/SIGINT/SIGTERM 恢复标签。`bots exec` 支持 `--wait [--timeout]`、归属校验 `ls/log/stop`，日志在 `runtime/jobs`，`hc` 下 `kind=job` 自动 `--rm` 并发 `[JOB]`。Board 从 `hc`、Ask、`bots.*` 恢复。等待集（含 `reply_to`/排队回报）空且持续空闲先 `[HARNESS_NUDGE]` 再 `[STALLED]`，异常 `[CRASHED]`，全 run 静止去重 `[RUN_STALLED]`。定时器 unref，stop 清理。Codex 传 `--disable multi_agent`，Pi 排除 subagent，AGY `PreToolUse` 拦截 `ask_question`/`schedule`/`IsDaemon` 严格为真 `run_command`/含 `ArtifactMetadata` 的 `write_file`/`edit_file`。
 
-停旧写入方及 Board，备份 `.herdr-bots/`，`board migrate --dry-run --json`、`board migrate --json`，核验后重启。首次读库迁移（ADR 0008）。
+停旧写入方及 Board，备份 `.herdr-bots/`，`board migrate --dry-run --json`、`board migrate --json`，核验后重启；普通打开拒绝旧库（ADR 0009）。
 
 Ask、Task、`reply`/`send` 共用 `packages/hc` 目标 FIFO。Board 状态与原件同事务入队，出队复核任期，按任务分段。`queued` 保留 `id` 等待，Board 重启续投。`unknown` 先核实未送达。跨任务先入 Timeline，送达后按提交序号与任期更新。确证离线才重启 Owner。切入后逐项提醒，派工仍计；默认空闲 9 秒每项至多一次。
 
@@ -27,7 +27,7 @@ Ask、Task、`reply`/`send` 共用 `packages/hc` 目标 FIFO。Board 状态与�
 | 路径 | 角色与维护规则 |
 | --- | --- |
 | `packages/bots`、`packages/cli` | 编排库与 CLI。跨包只走 `exports`。路径见 `packages/bots/src/workspace/paths.ts`。 |
-| `packages/collab/src/` | 协作领域、SQLite WAL 存储/迁移与 Task/Ask/Artifact/Outbox/观察/Liveness 用例。 |
+| `packages/collab/src/` | 协作领域、SQLite v3 显式迁移与 Task/Ask/Artifact/Outbox/观察/Liveness 用例。 |
 | `packages/board/src/` | 鉴权/发现/CLI/TUI/HTTP/SSE 与进程/终端适配；`board/src/store/` 已清零。TUI 不依赖 server；常驻 Event Flow 仅展示本任务（ADR 0007）。 |
 | `packages/board-ui/src/` | FSD Preact，`test/board-ui-architecture.test.ts` 检查层序与 Tailwind 入口。 |
 | `assets/`、`skills/herdr-bots/` | 资产源 `assets/`。手写 `SKILL.md`/`references/`，生成 `scripts/**`、`package.json`。 |

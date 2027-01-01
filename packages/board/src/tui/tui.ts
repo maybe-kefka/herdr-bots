@@ -37,6 +37,7 @@ export class BoardTui {
     this.unsubscribe = this.source.subscribe({
       onEvent: (event, data) => { this.app.handleSourceEvent(event, data); this.render(); },
       onState: state => { this.app.setConnection(state); this.render(); },
+      onError: message => { this.app.setProtocolError(message); this.render(); },
     });
     this.pollTimer = setInterval(() => { if (!this.stopped && this.app.stateNeedsPoll()) void this.app.refreshData(); }, 5000); this.pollTimer.unref?.();
     this.clockTimer = setInterval(() => { if (!this.stopped) this.render(); }, 1000); this.clockTimer.unref?.();

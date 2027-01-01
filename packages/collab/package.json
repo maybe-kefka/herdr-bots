@@ -68,6 +68,10 @@
       "types": "./dist/application/task-assets.d.ts",
       "import": "./dist/application/task-assets.js"
     },
+    "./scoped": {
+      "types": "./dist/application/scoped.d.ts",
+      "import": "./dist/application/scoped.js"
+    },
     "./artifacts": {
       "types": "./dist/capabilities/artifacts/artifacts.d.ts",
       "import": "./dist/capabilities/artifacts/artifacts.js"

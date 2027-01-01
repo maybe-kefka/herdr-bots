@@ -387,7 +387,7 @@ test("non-loopback bind, publicUrl URLs, auth/CSRF/SSE and configured-host disco
 
   const health = await fetch(`${localUrl}/api/health`).then(response => response.json());
   assert.equal(health.ok, true);
-  assert.equal(health.protocolMajor, 1);
+  assert.equal(health.protocolMajor, 2);
   assert.equal(health.activeSessions, 0);
   assert.equal((await fetch(`${localUrl}/api/items`)).status, 401);
 

@@ -66,6 +66,7 @@ function makeItem(id: string, home: string, overrides: Partial<BoardItem> = {}):
     title: overrides.title ? String(overrides.title) : `Item ${id}`,
     summary: "",
     scope: null,
+    assetScope: overrides.assetScope ?? { kind: "workspace", workspaceId: "ws-test" },
     replyTo: overrides.replyTo ?? null,
     bot: null,
     team: null,

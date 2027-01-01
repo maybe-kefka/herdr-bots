@@ -20,6 +20,7 @@ import { Sidebar } from "../widgets/sidebar/Sidebar.js";
 import { TerminalDrawer } from "../widgets/terminal-drawer/TerminalDrawer.js";
 import { BoardHeader } from "./ui/BoardHeader.js";
 import { BoardContent } from "./ui/BoardContent.js";
+import { ProtocolGate } from "./ui/ProtocolGate.js";
 
 function historicalTerminal(task: TaskRecord | undefined, address: string): TerminalViewType | null {
   const node = task?.roles.flatMap(role => role.trace ?? []).find(entry => entry.terminalId === address);
@@ -68,7 +69,8 @@ export function App() {
   const stream = useBoardStream({ onError: reportApiError, onReset: () => setAnchorId(null) });
   const {
     hostHome, workspaces, defaultWorkspace, defaultWorkspaceError, workspaceEntries, items, terminals,
-    terminalsAvailable, artifacts, tasks, sseConnected, lifecycle, beginLocalMutation, updateItemLocal,
+    terminalsAvailable, artifacts, tasks, sseConnected, lifecycle, protocolReady, protocolError,
+    beginLocalMutation, updateItemLocal,
     applyTaskLocal, refreshTerminals, refreshArtifacts, applyWorkspaceSnapshot,
   } = stream;
   const drafts = useBoardDrafts();
@@ -182,6 +184,8 @@ export function App() {
     setSelectedTerminalId, setSelectedKey, setAnchorId,
   });
   const listHeading = view === "artifacts" ? "制品" : buckets.heading;
+
+  if (!protocolReady) return <ProtocolGate error={protocolError} />;
 
   return (
     <div class={`grid h-screen grid-cols-[214px_minmax(0,1fr)] overflow-hidden max-[1180px]:grid-cols-[196px_minmax(0,1fr)] max-[820px]:grid-cols-[minmax(0,1fr)] ${selectedTask

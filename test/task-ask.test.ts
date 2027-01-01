@@ -111,7 +111,8 @@ function ownerEnv(fixture: Awaited<ReturnType<typeof createFixture>>, terminal: 
 
 test("stale local ask responses never regress delivered or answered items", () => {
   const base: BoardItem = {
-    id: "ask-race", home: "/tmp/home", title: "Race", summary: "", scope: null, replyTo: "t1", bot: null, team: null,
+    id: "ask-race", home: "/tmp/home", title: "Race", summary: "", scope: null,
+    assetScope: { kind: "workspace", workspaceId: "ws-test" }, replyTo: "t1", bot: null, team: null,
     role: null, runId: null, status: "answered", fields: [], files: [], createdAt: "2026-01-01T00:00:00.000Z",
     delivery: { status: "delivered", target: "t1", attempts: 1 },
   };

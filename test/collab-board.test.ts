@@ -115,41 +115,54 @@ test("a manually started Board receives workspace registrations and Inbox notifi
   };
   http.subscribe(record);
   onBoardCleanup(t, () => { http.unsubscribe(record); });
-  const add = (...flags: string[]) => json("artifact", "add", "https://example.org", "--name", "docs", ...flags);
-  const ask = () => json("ask", "--title", "Preview", "--artifact", "docs", "--field", "ok:text:OK");
+  const add = (name: string, ...flags: string[]) =>
+    json("artifact", "add", "https://example.org", "--name", name, ...flags);
+  const ask = (artifactId: string) =>
+    json("ask", "--title", "Preview", "--artifact", artifactId, "--field", "ok:text:OK");
   const reply = (id: string) => json("inbox", "reply", id, "--no-send", "--answer", "ok=yes");
 
-  assert.equal((await add("--no-board")).url, null);
-  assert.equal((await json("artifact", "ls", "--no-board"))[0].id, "docs");
+  const localArtifact = await add("docs", "--no-board");
+  assert.equal(localArtifact.url, null);
+  assert.match(localArtifact.id, /^art-/);
+  assert.equal(localArtifact.name, "docs");
+  assert.equal(localArtifact.assetScope.kind, "workspace");
+  const localList = await json("artifact", "ls", "--no-board");
+  assert.equal(localList[0].id, localArtifact.id);
+  assert.equal(localList[0].name, "docs");
   env.BOTS_NO_BOARD = "1";
-  const local = await ask();
+  const local = await ask(localArtifact.id);
   assert.equal(local.url, null);
   delete env.BOTS_NO_BOARD;
   config({ defaults: { board: false } });
   assert.deepEqual(await json("task", "ls"), []);
   assert.equal((await reply(local.id)).status, "answered");
-  assert.equal((await json("artifact", "rm", "docs")).boardRunning, false);
+  await assert.rejects(json("artifact", "rm", localArtifact.id), /referenced by 0 task\(s\) and 1 ask\(s\)/);
+  const localTemp = await add("temp-local", "--no-board");
+  assert.equal((await json("artifact", "rm", localTemp.id)).boardRunning, false);
   assert.deepEqual(requests, []);
   assert.deepEqual(fake.logs(), []);
   assert.deepEqual(controller.workspaceSnapshot().workspaces, [host]);
 
   Object.assign(env, { BOTS_CURRENT_BOT: "helper", BOTS_CURRENT_TEAM: "crew", BOTS_CURRENT_ROLE: "member" });
   config({ defaults: { board: true }, bots: { helper: { board: false } } });
-  assert.equal((await add()).url, null);
+  assert.equal((await add("docs")).url, null);
   assert.deepEqual(requests, []);
   assert.deepEqual(fake.logs(), []);
   config({ defaults: { board: false }, bots: { helper: { board: false } }, roles: { "crew/member": { board: true } } });
-  const artifact = await add();
-  assert.equal(artifact.url, `${info.url}/?token=${info.token}#artifact=docs`);
+  const artifact = await add("docs");
+  assert.equal(artifact.id, localArtifact.id);
+  assert.equal(artifact.url, `${info.url}/?token=${info.token}#artifact=${artifact.id}`);
   assert.ok(controller.workspaceSnapshot().workspaces.includes(home));
-  const online = await ask();
+  const online = await ask(artifact.id);
   assert.equal(online.url, `${info.url}/?token=${info.token}#item=${online.id}`);
-  assert.equal((await json("inbox", "show", online.id)).artifacts[0], "docs");
+  assert.equal((await json("inbox", "show", online.id)).artifacts[0], artifact.id);
   assert.equal((await reply(online.id)).status, "answered");
   assert.ok(requests.includes("/api/items/notify"));
   assert.equal((await json("task", "handlers")).defaultWorkspace, host);
   assert.ok(requests.includes("/api/task-handlers"));
-  assert.equal((await json("artifact", "rm", "docs")).boardRunning, true);
+  await assert.rejects(json("artifact", "rm", artifact.id), /referenced by 0 task\(s\) and 2 ask\(s\)/);
+  const onlineTemp = await add("temp-online");
+  assert.equal((await json("artifact", "rm", onlineTemp.id)).boardRunning, true);
   assert.ok(!fake.logs().some(entry => entry.cmd === "run"));
 });
 
@@ -164,7 +177,9 @@ test("without a Board, collaboration stays on disk and never starts a terminal o
   assert.equal((await json("inbox", "ls"))[0].id, ask.id);
   assert.equal((await json("inbox", "show", ask.id)).status, "open");
   assert.equal((await json("inbox", "reply", ask.id, "--answer", "ok=yes", "--no-send")).status, "answered");
-  assert.equal((await json("artifact", "rm", artifact.id)).removed, true);
+  await assert.rejects(json("artifact", "rm", artifact.id), /referenced by 0 task\(s\) and 1 ask\(s\)/);
+  const removable = await json("artifact", "add", "https://example.org/removable", "--name", "removable");
+  assert.equal((await json("artifact", "rm", removable.id)).removed, true);
   assert.ok(fake.logs().some(entry => entry.cmd === "ls"));
   assert.ok(!fake.logs().some(entry => entry.cmd === "run"));
   assert.equal(existsSync(join(home, ".herdr-bots", "runtime", "board", "server.json")), false);

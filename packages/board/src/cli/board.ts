@@ -40,17 +40,22 @@ function printBoardReport(report: BoardStatusReport, asJson: boolean, title?: st
 
 export function registerBoardCommand(program: Command): void {
   addWorkspaceOption(program.command("migrate"))
-    .description("Import legacy Board JSON into SQLite and archive verified files")
-    .option("--dry-run", "Inspect legacy files without writing anything")
+    .description("Explicitly upgrade legacy Board JSON or older SQLite schemas to v3 and archive verified files")
+    .option("--dry-run", "Preview the full upgrade on a private copy without writing anything")
     .option("--json", "Output JSON")
-    .action((options: { home?: string; global?: boolean; dryRun?: boolean; json?: boolean }) => {
+    .option("--fingerprint <hash>", "Require the source fingerprint reported by --dry-run --json")
+    .action((options: { home?: string; global?: boolean; dryRun?: boolean; json?: boolean; fingerprint?: string }) => {
       const { home } = resolveBotsPaths(workspaceHomeOpts(options));
-      const report = migrateBoard(home, Boolean(options.dryRun));
+      const report = migrateBoard(home, Boolean(options.dryRun), { fingerprint: options.fingerprint });
       if (options.json) console.log(JSON.stringify(report, null, 2));
       else {
         console.log(`${report.dryRun ? "Dry run" : "Migration"}: ${report.database}`);
+        console.log(`version:    ${report.from} -> ${report.to}`);
+        console.log(`fingerprint: ${report.sourceFingerprint}`);
         for (const [table, count] of Object.entries(report.counts)) console.log(`${table}: ${count}`);
         if (!report.dryRun) console.log(`Imported ${report.imported}, archived ${report.archived} ${report.backupDir}`);
+        for (const conflict of report.conflicts) console.log(`conflict: ${conflict.kind} ${conflict.source}${conflict.id ? ` ${conflict.id}` : ""}: ${conflict.detail}`);
+        for (const orphan of report.orphans) console.log(`orphan: ${orphan.kind} ${orphan.source}: ${orphan.detail}`);
         for (const warning of report.warnings) console.warn(warning);
       }
     });

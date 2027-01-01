@@ -3,7 +3,9 @@ import { TaskStoreError } from "@herdr-bots/collab/errors";
 import { listTasks, readTask } from "@herdr-bots/collab/storage";
 import { createTaskAskEntryAsync } from "@herdr-bots/collab/asks";
 import { readTaskContext, useTaskContext } from "@herdr-bots/collab/task-context";
-import { readStoredTaskAttachment, type TaskAttachmentUpload } from "@herdr-bots/collab/files";
+import { readTaskAttachment, type TaskAttachmentUpload } from "@herdr-bots/collab/files";
+import { isValidArtifactId } from "@herdr-bots/collab/artifacts";
+import { createCollaboration, validateTaskArtifacts } from "@herdr-bots/collab/scoped";
 import { isRecord } from "@herdr-bots/protocol";
 import {
   createTaskEntry, doneTaskEntryAsync, followupTaskEntry, handoffTaskEntry,
@@ -13,51 +15,17 @@ import {
 import { handlerSelection } from "@herdr-bots/collab/task-handlers";
 import { boardTaskPorts } from "../runner/task-ports.js";
 import { optionalStringField, parseAskBody, requireLocalCommand, stringField, stringListField } from "./command-input.js";
+import { parseTaskActorBody, resolveActorFromBody } from "./actor-input.js";
 import type { TaskHandlerCatalogInput } from "@herdr-bots/protocol/task-handlers";
 import {
   isStoredTaskAttachmentName, TASK_CREATE_BODY_LIMIT,
 } from "@herdr-bots/protocol/task-attachments";
-import { resolveTaskActor } from "@herdr-bots/collab/permissions";
-import {
-  isTaskId, type TaskActor, type TaskActorResolution, type TaskRecord,
-} from "@herdr-bots/protocol/tasks";
+import { isTaskId, type TaskActor, type TaskRecord } from "@herdr-bots/protocol/tasks";
 import { sessionTerminal } from "@herdr-bots/collab/launch-evidence";
 import { TranscriptStore } from "@herdr-bots/collab/transcript";
 import { readJsonBody, sendJson } from "./http.js";
 import { taskActivity } from "@herdr-bots/collab/task-activity";
 import { BoardServerWorkspaceRoutes } from "./routes-workspace.js";
-
-const TASK_ACTOR_KEYS = new Set(["hcTerminalId", "agent", "human"]);
-
-function parseTaskActorBody(raw: unknown): TaskActorResolution {
-  if (!isRecord(raw)) throw new TaskStoreError("Invalid actor", 400);
-  for (const key of Object.keys(raw)) {
-    if (!TASK_ACTOR_KEYS.has(key)) throw new TaskStoreError(`Invalid actor field: ${key}`, 400);
-  }
-  const agent = raw.agent;
-  const human = raw.human;
-  if (agent !== undefined && typeof agent !== "boolean") throw new TaskStoreError("Invalid actor.agent", 400);
-  if (human !== undefined && typeof human !== "boolean") throw new TaskStoreError("Invalid actor.human", 400);
-  if ((agent === true) === (human === true)) {
-    throw new TaskStoreError("Actor must declare either agent or human", 400);
-  }
-  if (agent === true && !Object.hasOwn(raw, "hcTerminalId")) {
-    throw new TaskStoreError("Agent actor requires hcTerminalId", 400);
-  }
-  const hcTerminalId = raw.hcTerminalId;
-  if (hcTerminalId !== undefined && hcTerminalId !== null && typeof hcTerminalId !== "string") {
-    throw new TaskStoreError("Invalid actor.hcTerminalId", 400);
-  }
-  const trimmedTerminal = typeof hcTerminalId === "string" ? hcTerminalId.trim() : null;
-  if (typeof hcTerminalId === "string" && (!trimmedTerminal || trimmedTerminal.includes("\0"))) {
-    throw new TaskStoreError("Invalid actor.hcTerminalId", 400);
-  }
-  return {
-    hcTerminalId: trimmedTerminal,
-    agent: agent === true,
-    human: human === true,
-  };
-}
 
 function taskIdFromPath(raw: string): string {
   let decoded: string;
@@ -87,6 +55,17 @@ function taskAttachmentNameFromPath(raw: string): string {
   if (!decoded || !isStoredTaskAttachmentName(decoded)) {
     throw new TaskStoreError("Invalid attachment path", 400);
   }
+  return decoded;
+}
+
+function decodeArtifactId(raw: string): string {
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(raw);
+  } catch {
+    throw new TaskStoreError("Invalid artifact id", 400);
+  }
+  if (!isValidArtifactId(decoded)) throw new TaskStoreError("Invalid artifact id", 400);
   return decoded;
 }
 
@@ -174,7 +153,9 @@ export abstract class BoardServerTaskRoutes extends BoardServerWorkspaceRoutes {
       if (method === "POST") {
         const body = await readJsonBody(req, TASK_CREATE_BODY_LIMIT);
         if (body.files !== undefined) requireLocalCommand(req, this.token);
-        const created = await createTaskEntry(context, this.parseCreateTaskBody(body));
+        const input = this.parseCreateTaskBody(body);
+        const artifacts = validateTaskArtifacts(this.home, input.originWorkspace ?? this.home, input.artifacts);
+        const created = await createTaskEntry(context, { ...input, artifacts });
         this.syncActiveWork(created);
         sendJson(res, 200, created);
         return true;
@@ -204,6 +185,7 @@ export abstract class BoardServerTaskRoutes extends BoardServerWorkspaceRoutes {
       sendJson(res, 200, { item: created.item, task: created.task });
       return true;
     }
+    if (await this.handleTaskArtifactRoutes(req, res, method, segments, first)) return true;
     if (segments.length === 1 && ["handoff", "reply", "done", "followup", "retry"].includes(first) && method === "POST") {
       const body = await readJsonBody(req, first === "followup" ? TASK_CREATE_BODY_LIMIT : undefined);
       const updated = await this.applyTaskAction(context, first, requireTaskId(body.taskId), body);
@@ -217,11 +199,7 @@ export abstract class BoardServerTaskRoutes extends BoardServerWorkspaceRoutes {
         return true;
       }
       const name = taskAttachmentNameFromPath(segments[2] ?? "");
-      const task = readTask(this.home, first);
-      if (!task.files.includes(name) && !task.timeline.some(event =>
-        event.kind === "message" && event.channel === "user" && event.attachments?.some(file => file.storageName === name)
-      )) throw new TaskStoreError("Attachment not found", 404);
-      const stored = readStoredTaskAttachment(this.home, first, name);
+      const stored = readTaskAttachment(this.home, first, name);
       const headers: Record<string, string> = {
         "Content-Type": stored.mime.startsWith("text/") ? `${stored.mime}; charset=utf-8` : stored.mime,
         "Content-Length": String(stored.data.length),
@@ -288,9 +266,7 @@ export abstract class BoardServerTaskRoutes extends BoardServerWorkspaceRoutes {
   }
 
   private actorForTask(task: TaskRecord, body: Record<string, unknown>): TaskActor {
-    const raw = body.actor;
-    if (raw === undefined) return { kind: "human" };
-    return resolveTaskActor(task, parseTaskActorBody(raw));
+    return resolveActorFromBody(task, body.actor);
   }
 
   private async applyTaskAction(
@@ -349,5 +325,48 @@ export abstract class BoardServerTaskRoutes extends BoardServerWorkspaceRoutes {
     }
     const message = stringField(body, "message") ?? stringField(body, "text");
     return followupTaskEntry(context, { taskId, message: message ?? "", actor, attachments: parseAttachmentUploads(body.attachments) });
+  }
+
+  private async handleTaskArtifactRoutes(
+    req: IncomingMessage, res: ServerResponse, method: string, segments: string[], first: string,
+  ): Promise<boolean> {
+    if (segments.length === 2 && segments[1] === "artifacts") {
+      if (method !== "POST") { sendJson(res, 405, { error: "method not allowed" }); return true; }
+      requireLocalCommand(req, this.token);
+      if (!isTaskId(first)) throw new TaskStoreError(`Invalid task id "${first}"`, 400);
+      const body = await readJsonBody(req);
+      const rawId = stringField(body, "artifactId") ?? stringField(body, "id");
+      if (!rawId || !isValidArtifactId(rawId)) throw new TaskStoreError("Invalid artifact id", 400);
+      const task = readTask(this.home, first);
+      const actor = this.actorForTask(task, body);
+      const capabilities = createCollaboration({ home: this.home, env: this.env }).task(first, actor);
+      const artifact = capabilities.artifacts.link(rawId);
+      const updated = readTask(this.home, first);
+      this.syncActiveWork(updated);
+      this.broadcastItems();
+      sendJson(res, 200, {
+        taskId: first, artifactId: artifact.id, assetScope: artifact.assetScope, linked: true, task: updated,
+      });
+      return true;
+    }
+    if (segments.length === 3 && segments[1] === "artifacts") {
+      if (method !== "DELETE") { sendJson(res, 405, { error: "method not allowed" }); return true; }
+      requireLocalCommand(req, this.token);
+      if (!isTaskId(first)) throw new TaskStoreError(`Invalid task id "${first}"`, 400);
+      const artifactId = decodeArtifactId(segments[2] ?? "");
+      const body = await readJsonBody(req);
+      const task = readTask(this.home, first);
+      const actor = this.actorForTask(task, body);
+      const capabilities = createCollaboration({ home: this.home, env: this.env }).task(first, actor);
+      const artifact = capabilities.artifacts.unlink(artifactId);
+      const updated = readTask(this.home, first);
+      this.syncActiveWork(updated);
+      this.broadcastItems();
+      sendJson(res, 200, {
+        taskId: first, artifactId: artifact.id, assetScope: artifact.assetScope, linked: false, task: updated,
+      });
+      return true;
+    }
+    return false;
   }
 }

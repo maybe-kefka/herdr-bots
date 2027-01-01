@@ -15,6 +15,7 @@ const STORE_SEGMENT = "sto" + "re";
 
 const COLLAB_ENTRIES = {
   asks: ["createBoardItem", "readBoardItem", "saveBoardAnswers", "createTaskAskEntry", "answerBoardItemEntry"],
+  scoped: ["createCollaboration", "workspaceCapabilities", "taskCapabilities", "taskCapabilityHooks"],
   artifacts: ["addArtifact", "readArtifactOrNull"],
   files: ["prepareTaskAttachments"],
   delivery: ["publishDeliveries", "tryDeliverBoardItem", "runDeliveryHolder"],
@@ -221,6 +222,20 @@ test("collab adapters and capabilities respect internal domain direction", () =>
     }
   }
   assert.ok(applicationToExecution > 0, "collab application must be able to reuse execution modules");
+});
+
+test("collab scoped capabilities report Task facts only through callbacks", () => {
+  const prefix = "packages/collab/src/capabilities/";
+  for (const [file, targets] of graph.edges) {
+    if (!file.startsWith(prefix)) continue;
+    for (const target of targets) {
+      assert.doesNotMatch(
+        target,
+        /^packages\/collab\/src\/(?:task|application|delivery|execution|registry)\//,
+        `${file} must not import ${target}`,
+      );
+    }
+  }
 });
 
 test("Task transitions, errors and permission checks have no legacy exports", async () => {

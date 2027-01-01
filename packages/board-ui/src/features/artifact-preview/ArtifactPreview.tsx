@@ -2,7 +2,7 @@ import { useState } from "preact/hooks";
 import { BTN_BASE, BTN_DEFAULT, BTN_SM } from "../../shared/ui/classes.js";
 import { Icon } from "../../shared/ui/Icon.js";
 import { copyTextToClipboard } from "../../shared/lib/clipboard.js";
-import { artifactKindLabel, artifactOpenHref } from "../../entities/artifact/model.js";
+import { artifactAssetScopeLabel, artifactKindLabel, artifactOpenHref } from "../../entities/artifact/model.js";
 import type { ArtifactView } from "../../entities/artifact/types.js";
 import { HtmlArtifactView } from "./HtmlArtifactView.js";
 import { ImageGallery } from "./ImageGallery.js";
@@ -28,17 +28,32 @@ export function ArtifactPreview({
     });
   };
   return (
-    <div class="flex h-full min-h-0 min-w-0 flex-col bg-surface">
+    <div class="flex h-full min-h-0 min-w-0 flex-col bg-surface" data-artifact-preview={artifact.id}>
       <div class={`flex shrink-0 items-center justify-between gap-2 border-b border-hairline bg-surface ${compact ? "h-[38px] px-3" : "h-[46px] px-3.5"}`}>
-        <div class="flex min-w-0 items-center gap-2">
+        <div class="flex min-w-0 items-center gap-1.5 overflow-hidden">
           <Icon name="artifact" size={14} />
           <span class="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-[13px] font-semibold text-ink">{artifact.title}</span>
           <span class="shrink-0 rounded-[5px] border border-hairline bg-subtle px-1.5 py-px font-mono text-[10.5px] leading-[1.4] text-muted">
             {artifactKindLabel(artifact.kind)}
           </span>
+          <span
+            class="shrink-0 rounded-[5px] border border-hairline bg-subtle px-1.5 py-px font-mono text-[10.5px] leading-[1.4] text-muted"
+            data-artifact-asset-scope={artifactAssetScopeLabel(artifact)}
+            data-artifact-scope-kind={artifact.assetScope.kind}
+          >
+            {artifactAssetScopeLabel(artifact)}
+          </span>
           {artifact.scope ? (
-            <span class="hidden shrink-0 rounded-[5px] border border-hairline bg-subtle px-1.5 py-px text-[10.5px] leading-[1.4] text-muted min-[1180px]:inline">
+            <span
+              class="hidden shrink-0 rounded-[5px] border border-hairline bg-subtle px-1.5 py-px text-[10.5px] leading-[1.4] text-muted min-[1180px]:inline"
+              data-artifact-scope-label={artifact.scope}
+            >
               {artifact.scope}
+            </span>
+          ) : null}
+          {artifact.name ? (
+            <span class="hidden shrink-0 rounded-[5px] border border-hairline bg-subtle px-1.5 py-px font-mono text-[10.5px] leading-[1.4] text-muted min-[1180px]:inline" data-artifact-name={artifact.name}>
+              name: {artifact.name}
             </span>
           ) : null}
         </div>

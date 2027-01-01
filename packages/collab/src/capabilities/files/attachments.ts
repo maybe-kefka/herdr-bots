@@ -8,8 +8,10 @@ import {
 } from "@herdr-bots/protocol/task-attachments";
 import type { TaskMessageAttachment } from "@herdr-bots/protocol/tasks";
 import { boardTaskFilesDir } from "../../adapters/paths.js";
-import { readTask } from "../../adapters/storage.js";
-import { removeTaskAttachmentFiles, writeTaskAttachmentFiles } from "../../adapters/task-files.js";
+import { readTask, readTaskOrNull } from "../../adapters/storage.js";
+import {
+  readStoredTaskAttachment, removeTaskAttachmentFiles, taskFileUploadExists, writeTaskAttachmentFiles,
+} from "../../adapters/task-files.js";
 import { TaskStoreError } from "../../model/errors.js";
 
 export { readStoredTaskAttachment, writeTaskAttachmentFiles } from "../../adapters/task-files.js";
@@ -20,7 +22,7 @@ export interface TaskAttachmentUpload {
   readonly data: string;
 }
 
-interface PreparedTaskAttachment {
+export interface PreparedTaskAttachment {
   readonly name: string;
   readonly storageName: string;
   readonly mime: TaskAttachmentMime;
@@ -105,6 +107,34 @@ export function prepareTaskAttachments(raw: unknown, kind: "task" | "followup" =
   return prepared;
 }
 
+export function readTaskAttachment(
+  home: string, taskId: string, storageName: string,
+): { readonly data: Buffer; readonly mime: TaskAttachmentMime } {
+  const task = readTask(home, taskId);
+  const inTimeline = task.timeline.some(event => event.kind === "message"
+    && event.attachments?.some(file => file.storageName === storageName));
+  if ((!task.files.includes(storageName) && !inTimeline) || !taskFileUploadExists(home, taskId, storageName)) {
+    throw new TaskStoreError("Attachment not found", 404);
+  }
+  return readStoredTaskAttachment(home, taskId, storageName);
+}
+
+export function removeUnreferencedTaskFiles(home: string, taskId: string, storageNames: readonly string[]): void {
+  if (!storageNames.length) return;
+  const current = readTaskOrNull(home, taskId);
+  const referenced = new Set<string>();
+  if (current) {
+    for (const file of current.files) referenced.add(file);
+    for (const event of current.timeline) {
+      if (event.kind !== "message" || !event.attachments) continue;
+      for (const attachment of event.attachments) referenced.add(attachment.storageName);
+    }
+  }
+  const removable = storageNames.filter(name =>
+    !referenced.has(name) && !taskFileUploadExists(home, taskId, name));
+  if (removable.length) removeTaskAttachmentFiles(home, taskId, removable);
+}
+
 // An offline Owner needs the paths during launch, before the message can be committed.
 export async function withFollowupAttachments<T>(
   home: string, taskId: string, message: string, uploads: readonly PreparedTaskAttachment[],
@@ -120,10 +150,7 @@ export async function withFollowupAttachments<T>(
     return await submit(attachments, prompt);
   } catch (error) {
     // A terminal submission can fail after the message was already recorded.
-    const current = readTask(home, taskId);
-    const recorded = current.timeline.some(event => event.kind === "message"
-      && event.attachments?.some(file => file.storageName === attachments[0].storageName));
-    if (!recorded) removeTaskAttachmentFiles(home, taskId, attachments.map(file => file.storageName));
+    removeUnreferencedTaskFiles(home, taskId, attachments.map(file => file.storageName));
     throw error;
   }
 }

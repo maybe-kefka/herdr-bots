@@ -1,14 +1,16 @@
-import { realpathSync } from "node:fs";
-import { basename, isAbsolute, resolve } from "node:path";
-import { isRecord } from "@herdr-bots/protocol/types";
+import { existsSync, realpathSync } from "node:fs";
+import { basename, isAbsolute, join, resolve } from "node:path";
 import { isDirectory, sameBoardHome } from "../adapters/paths.js";
 import type {
   BoardWorkspaceDefaultSource, BoardWorkspaceEntry, BoardWorkspacesPayload,
 } from "@herdr-bots/protocol/catalog";
 import { expandTilde, normalizeHomePath } from "@herdr-bots/bots/workspace";
 import { isDeepStrictEqual } from "node:util";
-import { boardTransaction } from "../adapters/sqlite/connection.js";
-import { readRecord, writeRecord } from "../adapters/sqlite/records.js";
+import { boardTransaction, withDatabase } from "../adapters/sqlite/connection.js";
+import {
+  listWorkspaceRows, readRegistryRow, writeRegistryRow, type RegistryRow, type WorkspaceRow,
+} from "../adapters/sqlite/workspaces-store.js";
+import { canonicalWorkspacePath, workspaceIdFor } from "../adapters/workspace-identity.js";
 
 function fail(message: string, statusCode: number): never {
   throw Object.assign(new Error(message), { statusCode });
@@ -27,6 +29,11 @@ function displayName(path: string): string {
   return basename(path) || path;
 }
 
+interface RegistryState {
+  rows: WorkspaceRow[];
+  registry: RegistryRow | null;
+}
+
 export interface RegisterWorkspaceResult {
   readonly workspace: string;
   readonly added: boolean;
@@ -39,11 +46,13 @@ export interface RemoveWorkspaceResult {
 
 export class WorkspaceRegistry {
   readonly host: string;
-  private stored: unknown;
+  private readonly hostPath: string;
+  private stored: RegistryState | null = null;
   private readonly configuredDefault: string | null;
   private paths: string[];
   private persistedDefault: string | null = null;
   private storedConfigDefault: string | null = null;
+  private missingDefault: string | null = null;
   private effectiveDefault: string;
   private source: BoardWorkspaceDefaultSource = "host";
   private defaultError: string | null = null;
@@ -51,10 +60,11 @@ export class WorkspaceRegistry {
 
   constructor(host: string, options: { configuredDefault?: string | null } = {}) {
     this.host = resolve(host);
+    this.hostPath = canonicalWorkspacePath(this.host);
     this.configuredDefault = options.configuredDefault === undefined || options.configuredDefault === null
       ? null
       : normalizeWorkspacePath(options.configuredDefault, "default workspace path");
-    this.paths = [this.host];
+    this.paths = [this.hostPath];
     this.effectiveDefault = this.host;
   }
 
@@ -63,33 +73,38 @@ export class WorkspaceRegistry {
     return this.paths;
   }
 
-  private refresh(): void {
-    const parsed = readRecord(this.host, "workspaces", "registry");
-    if (!isDeepStrictEqual(parsed, this.stored)) this.load(parsed);
+  private readState(): RegistryState | null {
+    if (!existsSync(join(this.host, ".herdr-bots"))) return null;
+    return withDatabase(this.host, db => ({ rows: listWorkspaceRows(db), registry: readRegistryRow(db) }));
   }
 
-  load(parsed = readRecord(this.host, "workspaces", "registry")): void {
-    this.stored = parsed;
+  private refresh(): void {
+    const state = this.readState();
+    if (!isDeepStrictEqual(state, this.stored)) this.load(state);
+  }
+
+  load(state: RegistryState | null = this.readState()): void {
+    this.stored = state;
     this.effectiveDefault = this.host;
     this.source = "host";
     this.defaultError = null;
     this.missingDefaultTarget = null;
-    this.paths = [this.host];
+    this.paths = [this.hostPath];
     this.persistedDefault = null;
     this.storedConfigDefault = null;
-    if (isRecord(parsed)) {
-      const stored = Array.isArray(parsed.workspaces) ? parsed.workspaces : [];
-      for (const entry of stored) {
-        if (typeof entry !== "string" || !entry.trim() || entry.includes("\0")) continue;
-        const candidate = resolve(entry);
-        if (!this.find(candidate)) this.paths.push(candidate);
+    this.missingDefault = null;
+    if (state) {
+      for (const row of state.rows) {
+        if (!row.registered) continue;
+        if (!this.find(row.canonicalPath)) this.paths.push(row.canonicalPath);
       }
-      if (typeof parsed.defaultWorkspace === "string" && parsed.defaultWorkspace.trim() && !parsed.defaultWorkspace.includes("\0")) {
-        this.persistedDefault = resolve(parsed.defaultWorkspace);
+      if (state.registry?.defaultId) {
+        const target = state.rows.find(row => row.id === state.registry?.defaultId);
+        if (target?.registered) this.persistedDefault = target.canonicalPath;
+        else if (target) this.missingDefault = target.canonicalPath;
       }
-      if (typeof parsed.configDefaultWorkspace === "string" && parsed.configDefaultWorkspace.trim()) {
-        this.storedConfigDefault = resolve(parsed.configDefaultWorkspace);
-      }
+      if (state.registry?.defaultMissing) this.missingDefault = state.registry.defaultMissing;
+      this.storedConfigDefault = state.registry?.configuredDefault ?? null;
     }
     this.resolveDefaultOnLoad();
   }
@@ -106,13 +121,25 @@ export class WorkspaceRegistry {
   }
 
   private save(): void {
-    const data = {
-      workspaces: this.paths,
-      ...(this.persistedDefault ? { defaultWorkspace: this.persistedDefault } : {}),
-      ...(this.configuredDefault !== null ? { configDefaultWorkspace: this.configuredDefault } : {}),
-    };
-    writeRecord(this.host, "workspaces", "registry", data);
-    this.stored = data;
+    withDatabase(this.host, db => {
+      const now = new Date().toISOString();
+      for (const path of this.paths) {
+        const canonical = canonicalWorkspacePath(path);
+        const existing = db.prepare("SELECT id FROM workspaces WHERE canonical_path=?").get(canonical);
+        if (existing) {
+          db.prepare("UPDATE workspaces SET registered=1, updated_at=? WHERE canonical_path=?").run(now, canonical);
+        } else {
+          db.prepare("INSERT INTO workspaces(id,canonical_path,registered,created_at,updated_at) VALUES (?,?,1,?,?)")
+            .run(workspaceIdFor(canonical), canonical, now, now);
+        }
+      }
+      const hostId = workspaceIdFor(this.hostPath);
+      const defaultId = this.persistedDefault ? workspaceIdFor(this.persistedDefault) : null;
+      writeRegistryRow(db, {
+        hostId, defaultId, configuredDefault: this.configuredDefault, defaultMissing: this.missingDefault, updatedAt: now,
+      });
+      this.stored = { rows: listWorkspaceRows(db), registry: readRegistryRow(db) };
+    });
   }
 
   snapshot(): BoardWorkspacesPayload {
@@ -160,9 +187,11 @@ export class WorkspaceRegistry {
       if (!isDirectory(real)) fail(`Workspace is not a directory: ${real}`, 400);
       const existing = this.find(real);
       if (existing) return { workspace: existing, added: false };
-      this.paths.push(real);
+      const canonical = canonicalWorkspacePath(real);
+      this.paths.push(canonical);
+      if (this.missingDefault && sameBoardHome(canonical, this.missingDefault)) this.missingDefault = null;
       this.save();
-      return { workspace: real, added: true };
+      return { workspace: canonical, added: true };
     });
   }
 
@@ -188,8 +217,11 @@ export class WorkspaceRegistry {
         if (wasErrorTarget || wasPersistedDefault) {
           this.defaultError = null;
           this.missingDefaultTarget = null;
+          this.missingDefault = null;
         }
       }
+      withDatabase(this.host, db => db.prepare("UPDATE workspaces SET registered=0, updated_at=? WHERE canonical_path=?")
+        .run(new Date().toISOString(), canonicalWorkspacePath(found)));
       this.save();
       return { removed: found, defaultReset };
     });
@@ -206,6 +238,7 @@ export class WorkspaceRegistry {
       this.source = "board";
       this.defaultError = null;
       this.missingDefaultTarget = null;
+      this.missingDefault = null;
       this.save();
       return found;
     });
@@ -243,6 +276,16 @@ export class WorkspaceRegistry {
         return;
       }
     }
+    if (!useConfig && this.missingDefault) {
+      const missing = this.missingDefault;
+      if (!isDirectory(missing)) {
+        this.effectiveDefault = this.host;
+        this.source = "host";
+        this.defaultError = `Default workspace directory not found: ${missing}`;
+        this.missingDefaultTarget = missing;
+      }
+      return;
+    }
     if (!useConfig) return;
 
     const configured = this.configuredDefault!;
@@ -259,7 +302,7 @@ export class WorkspaceRegistry {
     let registered = existing;
     if (!registered) {
       try {
-        registered = realpathSync(configured);
+        registered = canonicalWorkspacePath(configured);
       } catch {
         registered = configured;
       }

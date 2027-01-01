@@ -4,15 +4,25 @@ import { extname } from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { BoardArtifact } from "@herdr-bots/collab/records";
 import type { BoardArtifactView } from "@herdr-bots/protocol/types";
+import { isAssetScope } from "@herdr-bots/protocol/asset-scope";
+import { isTaskId } from "@herdr-bots/protocol/tasks";
+import { TaskStoreError } from "@herdr-bots/collab/errors";
+import { readTask, readTaskOrNull } from "@herdr-bots/collab/storage";
+import { createCollaboration } from "@herdr-bots/collab/scoped";
 import {
-  ARTIFACT_MAX_FILE_BYTES, addArtifact, ArtifactError, artifactIsDirectory, artifactToView, isValidArtifactId,
-  listArtifacts, readArtifact, readArtifactEntries, readArtifactText, readArtifactOrNull, removeArtifact,
+  ARTIFACT_MAX_FILE_BYTES, ArtifactError, artifactIsDirectory, artifactToView, isValidArtifactId,
+  listArtifacts, readArtifact, readArtifactEntries, readArtifactText, readArtifactOrNull,
   resolveArtifactFile,
 } from "@herdr-bots/collab/artifacts";
+import { resolveActorFromBody } from "./actor-input.js";
 import { optionalStringField, requireLocalCommand, stringField } from "./command-input.js";
 import { readJsonBody, sendJson } from "./http.js";
 import { BoardServerFsRoutes } from "./routes-fs.js";
 
+interface ArtifactScopeRequest {
+  readonly taskId?: string;
+  readonly workspaceOnly: boolean;
+}
 const SANDBOX_HEADERS: Record<string, string> = {
   "Content-Security-Policy": "sandbox allow-scripts allow-forms",
   "X-Content-Type-Options": "nosniff",
@@ -125,29 +135,131 @@ export abstract class BoardServerArtifactRoutes extends BoardServerFsRoutes {
     return matched;
   }
 
-  private resolveScopedArtifact(id: string, homeParam: string | null): { workspace: string; artifact: BoardArtifact } {
+  private artifactView(artifact: BoardArtifact, workspace: string): BoardArtifactView {
+    return { ...artifactToView(artifact), workspace };
+  }
+
+  private workspaceOrder(): string[] {
+    return [this.home, ...this.workspaces.filter(workspace => !this.sameWorkspace(workspace, this.home))];
+  }
+
+  private findWorkspaceForTask(taskId: string): string | null {
+    for (const workspace of this.workspaceOrder()) {
+      if (readTaskOrNull(workspace, taskId)) return workspace;
+    }
+    return null;
+  }
+
+  private findArtifact(id: string, homeParam: string | null): { workspace: string; artifact: BoardArtifact } | null {
     if (!isValidArtifactId(id)) throw new ArtifactError("Invalid artifact id", 400);
     if (homeParam) {
       const registered = this.findRegistered(homeParam);
       if (!registered) throw new ArtifactError("Workspace not registered", 400);
-      return { workspace: registered, artifact: readArtifact(registered, id) };
+      const artifact = readArtifact(registered, id);
+      return { workspace: registered, artifact };
     }
-    const ordered = [this.home, ...this.workspaces.filter(workspace => !this.sameWorkspace(workspace, this.home))];
-    for (const workspace of ordered) {
+    for (const workspace of this.workspaceOrder()) {
       const artifact = readArtifactOrNull(workspace, id);
       if (artifact) return { workspace, artifact };
     }
-    throw new ArtifactError(`Artifact not found: ${id}`, 404);
+    return null;
+  }
+
+  private parseScopeRequest(body: Record<string, unknown>, home?: string): ArtifactScopeRequest {
+    let taskId: string | undefined;
+    let workspaceOnly = false;
+    const rawScope = body.assetScope;
+    if (rawScope !== undefined) {
+      if (!isAssetScope(rawScope)) throw new ArtifactError("Invalid assetScope", 400);
+      if (rawScope.kind === "task") {
+        taskId = rawScope.taskId;
+      } else {
+        if (home) {
+          const defaultId = createCollaboration({ home }).workspace().scope.workspaceId;
+          if (rawScope.workspaceId !== defaultId) {
+            throw new ArtifactError("Workspace scope does not match home", 400, "scope_mismatch");
+          }
+        }
+        workspaceOnly = true;
+      }
+    }
+    const rawTaskId = optionalStringField(body, "taskId");
+    if (rawTaskId !== undefined) {
+      if (!isTaskId(rawTaskId)) throw new ArtifactError("Invalid task id", 400);
+      if (taskId !== undefined && taskId !== rawTaskId) throw new ArtifactError("Conflicting artifact scope", 400);
+      taskId = rawTaskId;
+    }
+    if (body.noTask !== undefined && typeof body.noTask !== "boolean") {
+      throw new ArtifactError("Invalid noTask", 400);
+    }
+    if (body.noTask === true) {
+      if (taskId !== undefined) throw new ArtifactError("Choose either task scope or --no-task", 400);
+      workspaceOnly = true;
+    }
+    return { ...(taskId !== undefined ? { taskId } : {}), workspaceOnly };
+  }
+
+  private removeArtifactByScope(
+    body: Record<string, unknown>, id: string, homeRaw: unknown,
+  ): { workspace: string; artifact: BoardArtifact } {
+    if (!isValidArtifactId(id)) throw new ArtifactError("Invalid artifact id", 400);
+    const homeParam = typeof homeRaw === "string" && homeRaw.trim() ? homeRaw.trim() : null;
+    const home = homeParam ? this.findRegistered(homeParam) : null;
+    if (homeParam && !home) throw new ArtifactError("Workspace not registered", 400);
+    const scope = this.parseScopeRequest(body, home ?? undefined);
+    const collabHome = (workspace: string) => createCollaboration({ home: workspace, env: this.env });
+    if (scope.taskId) {
+      const workspace = home ?? this.findWorkspaceForTask(scope.taskId);
+      if (!workspace) throw new TaskStoreError(`Task not found: ${scope.taskId}`, 404, "not_found");
+      const task = readTask(workspace, scope.taskId);
+      const actor = resolveActorFromBody(task, body.actor);
+      const artifact = collabHome(workspace).task(scope.taskId, actor).artifacts.remove(id);
+      return { workspace, artifact };
+    }
+    if (scope.workspaceOnly) {
+      const workspace = home ?? this.home;
+      const artifact = readArtifact(workspace, id);
+      if (artifact.assetScope.kind !== "workspace") {
+        throw new ArtifactError(`Artifact not found in workspace scope: ${id}`, 404);
+      }
+      const removed = collabHome(workspace).workspace(artifact.assetScope.workspaceId).artifacts.remove(id);
+      return { workspace, artifact: removed };
+    }
+    const located = this.findArtifact(id, homeParam);
+    if (!located) throw new ArtifactError(`Artifact not found: ${id}`, 404);
+    if (located.artifact.assetScope.kind === "task") {
+      const taskId = located.artifact.assetScope.taskId;
+      const task = readTask(located.workspace, taskId);
+      const actor = resolveActorFromBody(task, body.actor);
+      const removed = collabHome(located.workspace).task(taskId, actor).artifacts.remove(id);
+      return { workspace: located.workspace, artifact: removed };
+    }
+    const workspaceId = located.artifact.assetScope.workspaceId;
+    const removed = collabHome(located.workspace).workspace(workspaceId).artifacts.remove(id);
+    return { workspace: located.workspace, artifact: removed };
   }
 
   protected async handleArtifactApi(
     req: IncomingMessage, res: ServerResponse, url: URL, method: string, pathname: string,
   ): Promise<boolean> {
     if (pathname === "/api/artifacts" && method === "GET") {
-      const home = url.searchParams.get("home");
-      const registered = home === null ? null : this.findRegistered(home);
-      if (home !== null && !registered) throw new ArtifactError("Workspace not registered", 400);
-      const artifacts = registered ? listArtifacts(registered).map(artifactToView) : this.collectArtifactViews();
+      const homeParam = url.searchParams.get("home");
+      const taskParam = url.searchParams.get("taskId");
+      const registered = homeParam === null ? null : this.findRegistered(homeParam);
+      if (homeParam !== null && !registered) throw new ArtifactError("Workspace not registered", 400);
+      let artifacts: BoardArtifactView[];
+      if (taskParam !== null) {
+        if (!isTaskId(taskParam)) throw new ArtifactError("Invalid task id", 400);
+        const workspace = registered ?? this.findWorkspaceForTask(taskParam);
+        if (!workspace) throw new TaskStoreError(`Task not found: ${taskParam}`, 404, "not_found");
+        const caps = createCollaboration({ home: workspace, env: this.env }).task(taskParam, { kind: "human" });
+        artifacts = caps.artifacts.list().map(artifact => this.artifactView(artifact, workspace));
+      } else if (registered) {
+        const caps = createCollaboration({ home: registered, env: this.env }).workspace();
+        artifacts = caps.artifacts.list().map(artifact => this.artifactView(artifact, registered));
+      } else {
+        artifacts = this.collectArtifactViews();
+      }
       sendJson(res, 200, { ...this.registry.snapshot(), artifacts });
       return true;
     }
@@ -157,24 +269,32 @@ export abstract class BoardServerArtifactRoutes extends BoardServerFsRoutes {
       const body = await readJsonBody(req);
       const home = typeof body.home === "string" && this.findRegistered(body.home);
       if (!home) throw new ArtifactError("Workspace not registered", 400);
-      const { artifact, created, updated } = addArtifact({
-        home, target: stringField(body, "target") ?? "", cwd: stringField(body, "cwd") ?? home,
-        name: optionalStringField(body, "name"), title: optionalStringField(body, "title"),
-        scope: optionalStringField(body, "scope"), entry: optionalStringField(body, "entry"),
-      });
+      const scope = this.parseScopeRequest(body, home);
+      const collab = createCollaboration({ home, env: this.env });
+      const input = {
+        target: stringField(body, "target") ?? "",
+        cwd: stringField(body, "cwd") ?? home,
+        name: optionalStringField(body, "name"),
+        title: optionalStringField(body, "title"),
+        scope: optionalStringField(body, "scope"),
+        entry: optionalStringField(body, "entry"),
+      };
+      const result = scope.taskId
+        ? collab.task(scope.taskId, resolveActorFromBody(readTask(home, scope.taskId), body.actor)).artifacts.add(input)
+        : collab.workspace().artifacts.add(input);
       this.refreshArtifacts(true, "update");
-      sendJson(res, 200, { artifact: artifactToView(artifact), created, updated });
+      sendJson(res, 200, { artifact: this.artifactView(result.artifact, home), created: result.created, updated: result.updated });
       return true;
     }
 
     if (pathname === "/api/artifacts/remove" && method === "POST") {
       const body = await readJsonBody(req);
       if (typeof body.id !== "string") throw new ArtifactError("Expected artifact id", 400);
-      const homeParam = typeof body.home === "string" && body.home.trim() ? body.home.trim() : null;
-      const { workspace } = this.resolveScopedArtifact(body.id, homeParam);
-      const { source } = removeArtifact(workspace, body.id);
+      const removed = this.removeArtifactByScope(body, body.id, body.home);
       this.refreshArtifacts(true, "update");
-      sendJson(res, 200, { ok: true, id: body.id, home: workspace, removed: true, source });
+      sendJson(res, 200, {
+        ok: true, id: body.id, home: removed.workspace, removed: true, source: removed.artifact.source,
+      });
       return true;
     }
 
@@ -186,24 +306,32 @@ export abstract class BoardServerArtifactRoutes extends BoardServerFsRoutes {
     const homeParam = url.searchParams.get("home");
 
     if (segments.length === 1 && method === "DELETE") {
-      const { workspace } = this.resolveScopedArtifact(decodedId, homeParam);
-      removeArtifact(workspace, decodedId);
+      const queryBody: Record<string, unknown> = {};
+      const taskQuery = url.searchParams.get("taskId");
+      if (taskQuery !== null) queryBody.taskId = taskQuery;
+      const noTaskQuery = url.searchParams.get("noTask") ?? url.searchParams.get("no-task");
+      if (noTaskQuery === "1" || noTaskQuery === "true") queryBody.noTask = true;
+      const removed = this.removeArtifactByScope(queryBody, decodedId, homeParam);
       this.refreshArtifacts(true, "update");
-      sendJson(res, 200, { ok: true, id: decodedId, home: workspace, removed: true });
+      sendJson(res, 200, {
+        ok: true, id: decodedId, home: removed.workspace, removed: true, source: removed.artifact.source,
+      });
       return true;
     }
 
     if (segments.length === 2 && segments[1] === "entries" && method === "GET") {
-      const { workspace, artifact } = this.resolveScopedArtifact(decodedId, homeParam);
-      const entries = readArtifactEntries(artifact);
-      sendJson(res, 200, { id: artifact.id, home: workspace, entries });
+      const located = this.findArtifact(decodedId, homeParam);
+      if (!located) throw new ArtifactError(`Artifact not found: ${decodedId}`, 404);
+      const entries = readArtifactEntries(located.artifact);
+      sendJson(res, 200, { id: located.artifact.id, home: located.workspace, entries });
       return true;
     }
 
     if (segments.length === 2 && segments[1] === "text" && method === "GET") {
-      const { workspace, artifact } = this.resolveScopedArtifact(decodedId, homeParam);
-      const text = readArtifactText(artifact);
-      sendJson(res, 200, { id: artifact.id, home: workspace, ...text });
+      const located = this.findArtifact(decodedId, homeParam);
+      if (!located) throw new ArtifactError(`Artifact not found: ${decodedId}`, 404);
+      const text = readArtifactText(located.artifact);
+      sendJson(res, 200, { id: located.artifact.id, home: located.workspace, ...text });
       return true;
     }
     return false;

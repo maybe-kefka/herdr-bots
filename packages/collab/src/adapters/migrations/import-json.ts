@@ -6,24 +6,54 @@ import { isPidAlive } from "../io.js";
 import { isRecord } from "@herdr-bots/protocol/types";
 import { validateTaskRecord } from "@herdr-bots/protocol/task-validation";
 import { legacyDeliveries } from "./import-deliveries.js";
-import { parseArtifact, validItem, validState } from "../codecs.js";
-import type { Table } from "../sqlite/schema.js";
-import type { LegacyRecord } from "./records.js";
+import { normalizeBoardItem, parseArtifact, validState } from "../codecs.js";
+import type { LegacyTable } from "../sqlite/schema.js";
+import type { LegacyRecord, LegacyWorkspacesRegistry } from "./records.js";
+
+interface ScanConflict {
+  kind: string;
+  source: string;
+  id?: string;
+  detail: string;
+}
 
 function validPath(path: unknown): boolean {
   return typeof path === "string" && Boolean(path.trim()) && !path.includes("\0");
 }
 
-function validate(home: string, table: Table, raw: unknown, id: string): object {
+function workspacesData(raw: Record<string, unknown>): LegacyWorkspacesRegistry | null {
+  const { workspaces, defaultWorkspace, configDefaultWorkspace } = raw;
+  if (!Array.isArray(workspaces) || !workspaces.every(validPath)) return null;
+  if (![defaultWorkspace, configDefaultWorkspace].every(value => value == null || validPath(value))) return null;
+  const paths: string[] = [];
+  for (const path of workspaces) if (typeof path === "string") paths.push(path);
+  return {
+    workspaces: paths,
+    ...(typeof defaultWorkspace === "string" ? { defaultWorkspace } : {}),
+    ...(typeof configDefaultWorkspace === "string" ? { configDefaultWorkspace } : {}),
+  };
+}
+
+function legacyRecord(home: string, table: LegacyTable, raw: unknown, id: string, source: string): LegacyRecord {
   if (table === "tasks") {
     const task = validateTaskRecord(raw);
-    if (task.id === id) return task;
+    if (task.id === id) return { table, id, source, data: task };
   }
-  if (table === "items" && validItem(raw) && raw.id === id) return raw;
-  if (table === "artifacts" && isRecord(raw) && raw.id === id && parseArtifact(home, raw)) return raw;
-  if (table === "active_task_contexts" && /^[a-f0-9]{64}$/.test(id) && validState(raw)) return raw;
-  if (table === "workspaces" && isRecord(raw) && Array.isArray(raw.workspaces) && raw.workspaces.every(validPath)
-    && [raw.defaultWorkspace, raw.configDefaultWorkspace].every(value => value == null || validPath(value))) return raw;
+  if (table === "items") {
+    const item = normalizeBoardItem(raw, home);
+    if (item && item.id === id) return { table, id, source, data: item };
+  }
+  if (table === "artifacts") {
+    const artifact = parseArtifact(home, raw);
+    if (artifact && artifact.id === id) return { table, id, source, data: artifact };
+  }
+  if (table === "active_task_contexts" && /^[a-f0-9]{64}$/.test(id) && validState(raw)) {
+    return { table, id, source, data: raw };
+  }
+  if (table === "workspaces" && isRecord(raw)) {
+    const data = workspacesData(raw);
+    if (data) return { table, id, source, data };
+  }
   throw new Error(`Invalid ${table} record or mismatched id: ${id}`);
 }
 
@@ -35,6 +65,7 @@ export function scanLegacy(home: string, dryRun: boolean) {
   };
   const rows = new Map<string, LegacyRecord & { sources: Set<string> }>();
   const files = new Map<string, string>();
+  const conflicts: ScanConflict[] = [];
   function skip(source: string, error: unknown) {
     files.delete(source);
     if (!report.skipped.includes(source)) report.skipped.push(source);
@@ -44,8 +75,10 @@ export function scanLegacy(home: string, dryRun: boolean) {
     const key = `${row.table}:${row.id}`;
     const existing = rows.get(key);
     if (existing) {
-      if (JSON.stringify(existing.data) !== JSON.stringify(row.data)) skip(row.source, `Conflicting duplicate ${key}`);
-      else existing.sources.add(row.source);
+      if (JSON.stringify(existing.data) !== JSON.stringify(row.data)) {
+        conflicts.push({ kind: "duplicate_id", source: row.source, id: row.id, detail: `Conflicting duplicate ${key}` });
+        skip(row.source, `Conflicting duplicate ${key}`);
+      } else existing.sources.add(row.source);
       return;
     }
     rows.set(key, { ...row, sources: new Set([row.source]) });
@@ -73,12 +106,13 @@ export function scanLegacy(home: string, dryRun: boolean) {
       return readdirSync(path, { withFileTypes: true });
     } catch (error) { skip(relative(dir, path), error); return []; }
   }
-  function scan(path: string, table: Table, taskId?: string) {
+  function scan(path: string, table: LegacyTable, taskId?: string) {
     for (const entry of entries(path)) {
       const file = join(path, entry.name);
+      if (entry.name.endsWith(".owner.lock")) continue;
       if (!entry.name.endsWith(".lock") && !(taskId ? entry.name === "task.json" : entry.name.endsWith(".json"))) continue;
       const id = taskId ?? basename(file, ".json");
-      read(file, (raw, source) => add({ table, id, data: validate(home, table, raw, id), source }));
+      read(file, (raw, source) => add(legacyRecord(home, table, raw, id, source)));
     }
   }
   for (const entry of entries(tasksDir)) {
@@ -88,10 +122,11 @@ export function scanLegacy(home: string, dryRun: boolean) {
   scan(artifactsDir, "artifacts");
   scan(join(dir, "task-contexts"), "active_task_contexts");
   for (const entry of entries(dir)) {
+    if (entry.name === "start.lock") continue;
     if (entry.name.endsWith(".lock")) read(join(dir, entry.name), () => {});
   }
   if (existsSync(workspacesFile)) read(workspacesFile, (raw, source) => {
-    add({ table: "workspaces", id: "registry", data: validate(home, "workspaces", raw, "registry"), source });
+    add(legacyRecord(home, "workspaces", raw, "registry", source));
   });
   const collection = join(dir, "artifacts.json");
   if (existsSync(collection)) read(collection, (raw, source) => {
@@ -103,10 +138,10 @@ export function scanLegacy(home: string, dryRun: boolean) {
         if (!isRecord(value) || typeof value.id !== "string" || (key !== undefined && key !== value.id)) {
           throw new Error("Invalid artifact identity");
         }
-        add({ table: "artifacts", id: value.id, data: validate(home, "artifacts", value, value.id), source });
+        add(legacyRecord(home, "artifacts", value, value.id, source));
       } catch (error) { skip(source, error); }
     }
   });
   legacyDeliveries(dir, rows.values(), add, skip);
-  return { report, rows, files, reportIssue: skip };
+  return { report, rows, files, reportIssue: skip, conflicts };
 }

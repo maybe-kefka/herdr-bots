@@ -43,6 +43,7 @@ export abstract class BoardTuiAppBase implements Component, Focusable {
   protected formFieldIndex = 0;
   protected toast: { text: string; kind: "ok" | "error"; timer: NodeJS.Timeout } | null = null;
   protected loading = true;
+  protected protocolError: string | null = null;
   protected closed = false;
   protected lastTitle = "bots-board";
   protected overlayActive = false;
@@ -87,8 +88,14 @@ export abstract class BoardTuiAppBase implements Component, Focusable {
     try { this.stdout.write(oscTitleSequence("bots-board")); } catch { /* terminal closed */ }
     this.lastTitle = "bots-board";
   }
-  applyItems(nextItems: BoardItem[]): void {
+  setProtocolError(message: string): void {
     if (this.closed) return;
+    this.protocolError = message;
+    this.showToast(message, "error");
+    this.requestRender();
+  }
+  applyItems(nextItems: BoardItem[]): void {
+    if (this.closed || this.protocolError) return;
     this.items = sortBoardItems(nextItems);
     this.loading = false;
     if (this.selectedItemKey) {

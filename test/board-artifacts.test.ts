@@ -102,7 +102,8 @@ test("artifact store keeps atomic 0600 metadata, 0700 dir, idempotent --name upd
 
   const added = addArtifact({ home, target: proto, name: "proto", title: "Prototype", scope: "review" });
   assert.equal(added.created, true);
-  assert.equal(added.artifact.id, "proto");
+  assert.match(added.artifact.id, /^art-/);
+  assert.equal(added.artifact.name, "proto");
   assert.equal(added.artifact.kind, "html");
   assert.equal(added.artifact.entry, "index.html");
   assert.equal(added.artifact.sourceType, "local");
@@ -114,7 +115,7 @@ test("artifact store keeps atomic 0600 metadata, 0700 dir, idempotent --name upd
     assert.equal(statSync(metadataFile).mode & 0o777, 0o600);
     assert.equal(statSync(artifactDir).mode & 0o777, 0o700);
   }
-  const first = readArtifact(home, "proto");
+  const first = readArtifact(home, added.artifact.id);
   assert.equal(first.name, "proto");
   assert.equal(first.title, "Prototype");
 
@@ -122,19 +123,21 @@ test("artifact store keeps atomic 0600 metadata, 0700 dir, idempotent --name upd
   const updated = addArtifact({ home, target: proto, name: "proto", title: "Prototype v2" });
   assert.equal(updated.created, false);
   assert.equal(updated.updated, true);
-  assert.equal(updated.artifact.id, "proto");
+  assert.equal(updated.artifact.id, added.artifact.id);
   assert.equal(updated.artifact.createdAt, first.createdAt);
   assert.equal(updated.artifact.readToken, first.readToken);
   assert.ok(updated.artifact.updatedAt >= first.updatedAt);
   assert.equal(updated.artifact.title, "Prototype v2");
   assert.equal(updated.artifact.scope, "review");
   assert.equal(listArtifacts(home).length, 1);
-  withBoardDatabase(home, db => db.prepare("INSERT INTO artifacts VALUES (?, ?)").run("corrupt", JSON.stringify({
-    id: "corrupt", title: "Corrupt", kind: "bogus", sourceType: "local",
-    source: proto, readToken: first.readToken, createdAt: first.createdAt, updatedAt: first.updatedAt,
-  })));
-  assert.equal(listArtifacts(home).some(entry => entry.id === "corrupt"), false, "invalid kind metadata is ignored");
-  withBoardDatabase(home, db => db.exec("DELETE FROM artifacts WHERE id='corrupt'"));
+  withBoardDatabase(home, db => {
+    assert.throws(() => db.prepare(`INSERT INTO artifacts(id,scope_kind,scope_id,title,scope,kind,source_type,source,
+      entry,read_token,home,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+      "corrupt", "workspace", "ws-unknown", "Corrupt", null, "bogus", "local",
+      proto, null, first.readToken, home, first.createdAt, first.updatedAt,
+    ), /CHECK constraint failed/);
+  });
+  assert.equal(listArtifacts(home).some(entry => entry.id === "corrupt"), false, "invalid kind metadata is rejected");
 
   const singleHtml = addArtifact({ home, target: join(root, "single.html"), name: "single-page" }).artifact;
   assert.equal(singleHtml.kind, "html");
@@ -179,11 +182,11 @@ test("artifact store keeps atomic 0600 metadata, 0700 dir, idempotent --name upd
   for (let index = 1; index < ordered.length; index++) {
     assert.ok(ordered[index - 1].updatedAt >= ordered[index].updatedAt, "artifacts sort by updatedAt desc");
   }
-  const removed = removeArtifact(home, "proto");
-  assert.equal(removed.id, "proto");
-  assert.equal(listArtifacts(home).some(entry => entry.id === "proto"), false);
+  const removed = removeArtifact(home, added.artifact.id);
+  assert.equal(removed.id, added.artifact.id);
+  assert.equal(listArtifacts(home).some(entry => entry.id === added.artifact.id), false);
   assert.equal(existsSync(join(proto, "index.html")), true, "removing metadata must keep source files");
-  assert.throws(() => removeArtifact(home, "proto"), /Artifact not found/);
+  assert.throws(() => removeArtifact(home, added.artifact.id), /Artifact not found/);
   assert.ok(ARTIFACT_MAX_FILE_BYTES > 1024 * 1024);
 });
 
@@ -201,7 +204,9 @@ test("board artifact CLI and board ask --artifact share workspace validation and
   ], root, nodeOnlyEnv);
   assert.equal(add.status, 0, add.stderr);
   const addPayload = JSON.parse(add.stdout);
-  assert.equal(addPayload.id, "proto");
+  assert.match(addPayload.id, /^art-/);
+  assert.equal(addPayload.name, "proto");
+  const protoId = String(addPayload.id);
   assert.equal(addPayload.title, "Proto artifact");
   assert.equal(addPayload.kind, "html");
   assert.equal(addPayload.sourceType, "local");
@@ -222,11 +227,11 @@ test("board artifact CLI and board ask --artifact share workspace validation and
   assert.equal(ls.status, 0, ls.stderr);
   const listed = JSON.parse(ls.stdout);
   assert.equal(listed.length, 2);
-  assert.equal(listed[0].id, "dev-url", "newest updatedAt first");
+  assert.equal(listed[0].name, "dev-url", "newest updatedAt first");
   assert.equal(listed.every((entry: { exists: boolean }) => entry.exists === true), true);
   const scoped = runCli(["artifact", "ls", "--home", home, "--scope", "review", "--json"], root, nodeOnlyEnv);
   assert.equal(scoped.status, 0, scoped.stderr);
-  assert.deepEqual(JSON.parse(scoped.stdout).map((entry: { id: string }) => entry.id), ["proto"]);
+  assert.deepEqual(JSON.parse(scoped.stdout).map((entry: { id: string }) => entry.id), [protoId]);
   writeFileSync(join(root, "report.md"), "# Report updated\n");
   const addReport = runCli(["artifact", "add", join(root, "report.md"), "--name", "report", "--home", home, "--json"], root, nodeOnlyEnv);
   assert.equal(addReport.status, 0, addReport.stderr);
@@ -237,24 +242,25 @@ test("board artifact CLI and board ask --artifact share workspace validation and
   rmSync(goneFile);
   const lsMissing = runCli(["artifact", "ls", "--home", home, "--json"], root, nodeOnlyEnv);
   assert.equal(lsMissing.status, 0, lsMissing.stderr);
-  const goneListed = JSON.parse(lsMissing.stdout).find((entry: { id: string }) => entry.id === "gone");
+  const goneListed = JSON.parse(lsMissing.stdout).find((entry: { name: string }) => entry.name === "gone");
   assert.ok(goneListed);
   assert.equal(goneListed.exists, false, "ls reports missing local target");
 
+  const reportId = String(JSON.parse(addReport.stdout).id);
   const ask = runCli([
     "ask", "--home", home, "--title", "Review prototype", "--reply-to", "t-reply",
-    "--artifact", "proto", "--artifact", "report", "--field", "approve:boolean:Approve:required", "--json",
+    "--artifact", protoId, "--artifact", reportId, "--field", "approve:boolean:Approve:required", "--json",
   ], root, nodeOnlyEnv);
   assert.equal(ask.status, 0, ask.stderr);
   const askPayload = JSON.parse(ask.stdout);
-  assert.deepEqual(askPayload.item.artifacts, ["proto", "report"]);
-  assert.deepEqual(askPayload.artifacts, ["proto", "report"]);
+  assert.deepEqual(askPayload.item.artifacts, [protoId, reportId]);
+  assert.deepEqual(askPayload.artifacts, [protoId, reportId]);
 
   const specFile = join(root, "ask-spec.json");
-  writeFileSync(specFile, JSON.stringify({ title: "Spec ask", artifacts: ["proto"], fields: [{ name: "note", type: "text", label: "Note" }] }));
+  writeFileSync(specFile, JSON.stringify({ title: "Spec ask", artifacts: [protoId], fields: [{ name: "note", type: "text", label: "Note" }] }));
   const specAsk = runCli(["ask", "--home", home, "--spec", specFile, "--json"], root, nodeOnlyEnv);
   assert.equal(specAsk.status, 0, specAsk.stderr);
-  assert.deepEqual(JSON.parse(specAsk.stdout).item.artifacts, ["proto"]);
+  assert.deepEqual(JSON.parse(specAsk.stdout).item.artifacts, [protoId]);
 
   const missing = runCli(["ask", "--home", home, "--title", "Missing", "--artifact", "nope"], root, nodeOnlyEnv);
   assert.equal(missing.status, 1);
@@ -270,15 +276,20 @@ test("board artifact CLI and board ask --artifact share workspace validation and
   const plainItem = JSON.parse(plainAsk.stdout).item;
   assert.equal("artifacts" in plainItem, false, "old cards stay compatible without artifacts field");
 
-  const rm = runCli(["artifact", "rm", "proto", "--home", home, "--json"], root, nodeOnlyEnv);
+  const blocked = runCli(["artifact", "rm", protoId, "--home", home, "--json"], root, nodeOnlyEnv);
+  assert.equal(blocked.status, 1);
+  assert.match(blocked.stderr, /referenced by 0 task\(s\) and 2 ask\(s\)/);
+  const goneId = String(JSON.parse(addGone.stdout).id);
+  const rm = runCli(["artifact", "rm", goneId, "--home", home, "--json"], root, nodeOnlyEnv);
   assert.equal(rm.status, 0, rm.stderr);
   assert.equal(JSON.parse(rm.stdout).removed, true);
-  assert.equal(existsSync(join(proto, "index.html")), true, "CLI rm keeps source");
-  const rmMissing = runCli(["artifact", "rm", "proto", "--home", home], root, nodeOnlyEnv);
+  const rmMissing = runCli(["artifact", "rm", goneId, "--home", home], root, nodeOnlyEnv);
   assert.equal(rmMissing.status, 1);
   assert.match(rmMissing.stderr, /Artifact not found/);
+  assert.equal(existsSync(proto), true, "CLI rm keeps source directories");
 
-  const addAgain = runCli(["artifact", "add", proto, "--name", "proto", "--home", home, "--json"], root, nodeOnlyEnv);
+  writeFileSync(goneFile, "# Gone again\n");
+  const addAgain = runCli(["artifact", "add", goneFile, "--name", "gone", "--home", home, "--json"], root, nodeOnlyEnv);
   assert.equal(addAgain.status, 0, addAgain.stderr);
   assert.ok(env.BOTS_BOARD_PORT);
 });
@@ -307,11 +318,11 @@ test("board server serves artifacts behind auth/CSRF, aggregates workspaces and 
   writeFileSync(join(gallery, "b.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
   symlinkSync(join(root, "secret.txt"), join(gallery, "escape.png"));
 
-  addArtifact({ home, target: proto, name: "proto", title: "Proto", scope: "review" });
-  addArtifact({ home, target: singleFile, name: "single", title: "Single HTML" });
-  addArtifact({ home, target: report, name: "report", title: "Report" });
-  addArtifact({ home, target: gallery, name: "gallery", title: "Gallery" });
-  addArtifact({ home, target: "https://example.com/preview", name: "ext", title: "External" });
+  const protoArtifact = addArtifact({ home, target: proto, name: "proto", title: "Proto", scope: "review" }).artifact;
+  const singleArtifact = addArtifact({ home, target: singleFile, name: "single", title: "Single HTML" }).artifact;
+  const reportArtifact = addArtifact({ home, target: report, name: "report", title: "Report" }).artifact;
+  const galleryArtifact = addArtifact({ home, target: gallery, name: "gallery", title: "Gallery" }).artifact;
+  const extArtifact = addArtifact({ home, target: "https://example.com/preview", name: "ext", title: "External" }).artifact;
 
   const controller = createBoardServer({
     home, host: "127.0.0.1", port: 0, hcEnabled: false, env: cleanEnv(process.env), pollIntervalMs: 120, deliveryIntervalMs: 80,
@@ -327,7 +338,7 @@ test("board server serves artifacts behind auth/CSRF, aggregates workspaces and 
   assert.equal(listing.status, 200);
   const listPayload = await listing.json() as { artifacts: Array<Record<string, unknown>> };
   assert.equal(listPayload.artifacts.length, 5);
-  const protoView = listPayload.artifacts.find(entry => entry.id === "proto")!;
+  const protoView = listPayload.artifacts.find(entry => entry.id === protoArtifact.id)!;
   assert.equal(protoView.workspace, home);
   assert.equal(protoView.kind, "html");
   assert.equal(protoView.exists, true);
@@ -335,9 +346,9 @@ test("board server serves artifacts behind auth/CSRF, aggregates workspaces and 
   const sandboxBase = String(protoView.sandboxPath);
   assert.match(sandboxBase, /^\/a\/[A-Za-z0-9_-]{32}\/$/);
   const token = sandboxBase.split("/")[2];
-  const urlView = listPayload.artifacts.find(entry => entry.id === "ext")!;
+  const urlView = listPayload.artifacts.find(entry => entry.id === extArtifact.id)!;
   assert.equal(urlView.sandboxPath, null);
-  const singleView = listPayload.artifacts.find(entry => entry.id === "single")!;
+  const singleView = listPayload.artifacts.find(entry => entry.id === singleArtifact.id)!;
   assert.equal(singleView.kind, "html");
   assert.equal(singleView.isDirectory, false);
   assert.match(String(singleView.sandboxPath), /^\/a\/[A-Za-z0-9_-]{32}\/single\.html$/);
@@ -355,11 +366,11 @@ test("board server serves artifacts behind auth/CSRF, aggregates workspaces and 
   assert.equal(singleOther.status, 404);
   assertSandboxSecurityHeaders(singleOther.headers, "single file other path");
 
-  const entries = await fetch(`${base}/api/artifacts/gallery/entries?home=${encodeURIComponent(home)}`, { headers: auth });
+  const entries = await fetch(`${base}/api/artifacts/${encodeURIComponent(galleryArtifact.id)}/entries?home=${encodeURIComponent(home)}`, { headers: auth });
   assert.equal(entries.status, 200);
   const entriesPayload = await entries.json() as { entries: Array<{ path: string }> };
   assert.deepEqual(entriesPayload.entries.map(entry => entry.path).sort(), ["a.png", "b.png"]);
-  const textResponse = await fetch(`${base}/api/artifacts/report/text?home=${encodeURIComponent(home)}`, { headers: auth });
+  const textResponse = await fetch(`${base}/api/artifacts/${encodeURIComponent(reportArtifact.id)}/text?home=${encodeURIComponent(home)}`, { headers: auth });
   assert.equal(textResponse.status, 200);
   const textPayload = await textResponse.json() as { content: string; truncated: boolean };
   assert.match(textPayload.content, /Opaque report/);
@@ -430,7 +441,7 @@ test("board server serves artifacts behind auth/CSRF, aggregates workspaces and 
   const secondHome = join(root, "second-home");
   setupHome({ homeDir: secondHome });
   writeFileSync(join(root, "second.md"), "# Second workspace\n");
-  addArtifact({ home: secondHome, target: join(root, "second.md"), name: "second", title: "Second" });
+  const secondArtifact = addArtifact({ home: secondHome, target: join(root, "second.md"), name: "second", title: "Second" }).artifact;
   const noAuthRegister = await fetch(`${base}/api/workspaces/register`, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ home: secondHome }),
   });
@@ -448,25 +459,25 @@ test("board server serves artifacts behind auth/CSRF, aggregates workspaces and 
   const aggregated = await fetch(`${base}/api/artifacts`, { headers: auth }).then(response => response.json()) as {
     artifacts: Array<{ id: string; workspace: string; home: string }>;
   };
-  assert.ok(aggregated.artifacts.some(entry => entry.id === "proto" && entry.workspace === home));
-  assert.ok(aggregated.artifacts.some(entry => entry.id === "second" && entry.workspace === secondHome));
+  assert.ok(aggregated.artifacts.some(entry => entry.id === protoArtifact.id && entry.workspace === home));
+  assert.ok(aggregated.artifacts.some(entry => entry.id === secondArtifact.id && entry.workspace === secondHome));
 
   const csrfBad = await fetch(`${base}/api/artifacts/remove`, {
     method: "POST", headers: { ...auth, "Content-Type": "application/json", Origin: "https://evil.example" },
-    body: JSON.stringify({ home, id: "report" }),
+    body: JSON.stringify({ home, id: reportArtifact.id }),
   });
   assert.equal(csrfBad.status, 403);
   const removed = await fetch(`${base}/api/artifacts/remove`, {
     method: "POST", headers: { ...auth, "Content-Type": "application/json", Origin: base },
-    body: JSON.stringify({ home, id: "report" }),
+    body: JSON.stringify({ home, id: reportArtifact.id }),
   });
   assert.equal(removed.status, 200);
   assert.equal(existsSync(report), true, "API remove keeps source file");
   const removedEntry = await fetch(`${base}/api/artifacts`, { headers: auth }).then(response => response.json()) as {
     artifacts: Array<{ id: string }>;
   };
-  assert.equal(removedEntry.artifacts.some(entry => entry.id === "report"), false);
-  const deleteOne = await fetch(`${base}/api/artifacts/ext?home=${encodeURIComponent(home)}`, {
+  assert.equal(removedEntry.artifacts.some(entry => entry.id === reportArtifact.id), false);
+  const deleteOne = await fetch(`${base}/api/artifacts/${encodeURIComponent(extArtifact.id)}?home=${encodeURIComponent(home)}`, {
     method: "DELETE", headers: { ...auth, Origin: base },
   });
   assert.equal(deleteOne.status, 200);
@@ -477,7 +488,7 @@ test("SSE streams artifact snapshots with reset/update reasons and CLI add trigg
   const proto = join(root, "proto");
   mkdirSync(proto);
   writeFileSync(join(proto, "index.html"), "<h1>SSE</h1>");
-  addArtifact({ home, target: proto, name: "proto", title: "Proto" });
+  const protoArtifact = addArtifact({ home, target: proto, name: "proto", title: "Proto" }).artifact;
   const controller = createBoardServer({
     home, host: "127.0.0.1", port: 0, hcEnabled: false, env: cleanEnv(process.env), pollIntervalMs: 100, deliveryIntervalMs: 80,
   });
@@ -533,7 +544,7 @@ test("SSE streams artifact snapshots with reset/update reasons and CLI add trigg
   assert.equal(ready.json.reason, "reset");
   assert.ok(Array.isArray(ready.json.artifacts));
   const initialArtifacts = await waitForFrame(frame => frame.event === "artifacts" && frame.json.reason === "reset", "artifacts reset");
-  assert.ok((initialArtifacts.json.artifacts as Array<{ id: string }>).some(entry => entry.id === "proto"));
+  assert.ok((initialArtifacts.json.artifacts as Array<{ id: string }>).some(entry => entry.id === protoArtifact.id));
 
   const report = join(root, "later.md");
   writeFileSync(report, "# Later artifact\n");
@@ -543,21 +554,22 @@ test("SSE streams artifact snapshots with reset/update reasons and CLI add trigg
   assert.equal(cliAdd.status, 0, cliAdd.stderr);
   const cliPayload = JSON.parse(cliAdd.stdout);
   assert.equal(cliPayload.boardRunning, true);
-  assert.match(cliPayload.url, /#artifact=later$/);
+  assert.equal(cliPayload.name, "later");
+  assert.ok(cliPayload.url.endsWith(`#artifact=${encodeURIComponent(cliPayload.id)}`));
   assert.match(cliPayload.url, new RegExp(`token=${encodeURIComponent(info.token)}`));
   const addedEvent = await waitForFrame(
     frame => frame.event === "artifacts" && frame.json.reason === "update" &&
-      (frame.json.artifacts as Array<{ id: string }>).some(entry => entry.id === "later"),
+      (frame.json.artifacts as Array<{ id: string }>).some(entry => entry.id === cliPayload.id),
     "artifacts update after CLI add",
   );
   assert.equal(addedEvent.json.reason, "update");
 
   const second = join(root, "by-poll.md");
   writeFileSync(second, "# Poll detected\n");
-  addArtifact({ home, target: second, name: "polled", title: "Polled" });
+  const polledArtifact = addArtifact({ home, target: second, name: "polled", title: "Polled" }).artifact;
   const polledEvent = await waitForFrame(
     frame => frame.event === "artifacts" && frame.json.reason === "update" &&
-      (frame.json.artifacts as Array<{ id: string }>).some(entry => entry.id === "polled"),
+      (frame.json.artifacts as Array<{ id: string }>).some(entry => entry.id === polledArtifact.id),
     "artifacts update after file change poll",
   );
   assert.equal(polledEvent.json.reason, "update");

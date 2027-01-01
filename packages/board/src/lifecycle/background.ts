@@ -5,7 +5,7 @@ import { discoverBoardSync, findBoardHcTerminal, postBoardJsonSync, probeBoardHe
 import { BOARD_TERMINAL_NAME, type BoardServerInfo } from "../client/types.js";
 import { hcAvailable, hcRun, type HcExecOptions } from "@herdr-bots/hc/cli";
 import { runtimeEntries } from "../config/runtime-entries.js";
-import { discoveryOptions, lifecycleSnapshotSync, resolveBoardOptions, sleepSync, type ResolvedBoardOptions } from "./helpers.js";
+import { assertBoardHealthSync, discoveryOptions, lifecycleSnapshotSync, resolveBoardOptions, sleepSync, type ResolvedBoardOptions } from "./helpers.js";
 import { registerBoardWorkspaceSync, runningReport } from "./status.js";
 import type { BoardStartOptions, BoardStatusReport } from "./types.js";
 
@@ -133,6 +133,7 @@ export async function startBoardBackground(options: BoardStartOptions): Promise<
 
   let discovery = discoverBoardSync(home, discoverOptions);
   if (discovery.running && discovery.info) {
+    assertBoardHealthSync(discovery.info);
     const hcTerminal = discovery.hcTerminal ?? (hcAvailable(hcOptions) ? findBoardHcTerminal(discovery.info, hcOptions) : null);
     const registered = registerBoardWorkspaceSync(discovery.info, home);
     return syncRunningReport(discovery.info, home, {
@@ -170,6 +171,7 @@ export async function startBoardBackground(options: BoardStartOptions): Promise<
       sleepSync(300);
       discovery = discoverBoardSync(home, discoverOptions);
       if (discovery.running && discovery.info) {
+        assertBoardHealthSync(discovery.info);
         const hcTerminal = discovery.hcTerminal ?? findBoardHcTerminal(discovery.info, hcOptions);
         const registered = registerBoardWorkspaceSync(discovery.info, home);
         return syncRunningReport(discovery.info, home, {

@@ -1,14 +1,17 @@
-import { chmodSync, mkdirSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
+import type { DatabaseSync } from "node:sqlite";
 import { boardTaskDir, boardTaskFile, boardTaskFilesDir } from "../paths.js";
 import { currentTaskOwner, isTaskId, TaskValidationError, type TaskRecord } from "@herdr-bots/protocol/tasks";
 import { validateTaskRecord } from "@herdr-bots/protocol/task-validation";
-import { boardTransaction, tryBoardTransaction } from "./connection.js";
-import { readRecord, records, writeRecord } from "./records.js";
+import { boardTransaction, tryBoardTransaction, withDatabase } from "./connection.js";
 import { withTaskPreview, TaskPreviewBusyError, type PreviewReader } from "./preview.js";
 import { commitWithContextDetach } from "./context.js";
 import { TaskStoreError } from "../../model/errors.js";
+import { ensureWorkspaceRow } from "./workspaces-store.js";
+import { listTaskRaw, selectTaskRaw, taskArtifactsFor, taskDataForStorage, taskFilesFor } from "./task-rows.js";
 
 export function ensureTaskDir(home: string, id: string): string {
   if (!isTaskId(id)) throw new TaskStoreError(`Invalid task id "${id}"`, 400);
@@ -24,10 +27,14 @@ export function ensureTaskDir(home: string, id: string): string {
   return dir;
 }
 
+function initialized(home: string): boolean {
+  return existsSync(join(home, ".herdr-bots"));
+}
+
 export function readTaskOrNull(home: string, id: string, preview?: PreviewReader): TaskRecord | null {
   if (!isTaskId(id)) return null;
-  const raw = preview ? preview.task(id) : readRecord(home, "tasks", id);
-  const task = raw === null ? null : validateTaskRecord(raw);
+  const raw = preview ? preview.task(id) : (initialized(home) ? withDatabase(home, db => selectTaskRaw(db, id)) : null);
+  const task = raw === null || raw === undefined ? null : validateTaskRecord(raw);
   return preview && task?.id !== id ? null : task;
 }
 
@@ -54,8 +61,9 @@ export function readTask(home: string, id: string): TaskRecord {
 }
 
 export function listTasks(home: string): TaskRecord[] {
+  if (!initialized(home)) return [];
   const tasks: TaskRecord[] = [];
-  for (const raw of records(home, "tasks")) {
+  for (const raw of withDatabase(home, db => listTaskRaw(db))) {
     try { tasks.push(validateTaskRecord(raw)); }
     catch (error) {
       if (!(error instanceof TaskValidationError)) throw error;
@@ -71,6 +79,22 @@ function validated(raw: unknown): TaskRecord {
     if (error instanceof TaskValidationError) throw new TaskStoreError(error.message, error.statusCode);
     throw error;
   }
+}
+
+function persistTaskRow(db: DatabaseSync, task: TaskRecord): void {
+  const workspace = ensureWorkspaceRow(db, task.workspace, false);
+  db.prepare(`INSERT INTO tasks(id,workspace_id,data,revision) VALUES (?,?,?,?)
+    ON CONFLICT(id) DO UPDATE SET workspace_id=excluded.workspace_id, data=excluded.data, revision=excluded.revision`)
+    .run(task.id, workspace.id, taskDataForStorage(task), task.revision);
+  db.prepare("DELETE FROM task_files WHERE task_id=?").run(task.id);
+  const insertFile = db.prepare(`INSERT INTO task_files(task_id,storage_name,kind,event_id,display_name,mime,position)
+    VALUES (?,?,?,?,?,?,?)`);
+  for (const file of taskFilesFor(task)) {
+    insertFile.run(task.id, file.storageName, file.kind, file.eventId, file.displayName, file.mime, file.position);
+  }
+  db.prepare("DELETE FROM task_artifacts WHERE task_id=?").run(task.id);
+  const insertArtifact = db.prepare("INSERT INTO task_artifacts(task_id,artifact_id) VALUES (?,?)");
+  for (const artifactId of taskArtifactsFor(task)) insertArtifact.run(task.id, artifactId);
 }
 
 interface TaskChange<T> { task: TaskRecord; value: T }
@@ -117,10 +141,11 @@ function transact<T>(
     const current = readTaskOrNull(home, id);
     const next = change(current);
     if (next.task === current) return next;
-    const task = validated(next.task);
+    const revision = current ? current.revision + 1 : next.task.revision;
+    const task = validated({ ...next.task, revision });
     if (task.id !== id) throw new TaskStoreError("Task id changed during commit", 409);
     if (!current) ensureTaskDir(home, id);
-    const persist = () => writeRecord(home, "tasks", id, task);
+    const persist = () => withDatabase(home, db => persistTaskRow(db, task));
     if (current && current.status !== "done" && (task.status === "done" || task.ownerEpoch !== current.ownerEpoch)) {
       commitWithContextDetach(home, current, persist);
     } else {

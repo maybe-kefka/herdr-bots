@@ -1,3 +1,4 @@
+export * from "./asset-scope.js";
 export * from "./tasks.js";
 export * from "./task-validation.js";
 export * from "./task-handlers.js";

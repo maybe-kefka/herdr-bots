@@ -113,8 +113,14 @@ test("copied Board links a local task, artifact and Ask through inbox ls, show a
 
   const artifact = board("artifact", "add", "https://example.org", "--name", "docs");
   assert.equal(artifact.boardRunning, false);
-  assert.equal(board("artifact", "ls")[0].id, "docs");
-  const ask = board("ask", "--title", "Approve?", "--field", "note:text:Note", "--artifact", "docs");
+  assert.match(artifact.id, /^art-/);
+  assert.equal(artifact.name, "docs");
+  assert.deepEqual(artifact.assetScope, { kind: "task", taskId: task.id });
+  const listed = board("artifact", "ls")[0];
+  assert.equal(listed.id, artifact.id);
+  assert.equal(listed.name, "docs");
+  assert.deepEqual(listed.assetScope, artifact.assetScope);
+  const ask = board("ask", "--title", "Approve?", "--field", "note:text:Note", "--artifact", artifact.id);
   assert.equal(ask.boardRunning, false);
   assert.equal(ask.url, null);
   assert.equal(ask.item.taskId, task.id);
@@ -122,7 +128,7 @@ test("copied Board links a local task, artifact and Ask through inbox ls, show a
   assert.equal(board("inbox", "ls")[0].id, ask.id);
   const open = board("inbox", "show", ask.id);
   assert.equal(open.status, "open");
-  assert.deepEqual(open.artifacts, ["docs"]);
+  assert.deepEqual(open.artifacts, [artifact.id]);
   const reply = board("inbox", "reply", ask.id, "--answer", "note=approved", "--no-send");
   assert.equal(reply.status, "answered");
   assert.deepEqual(reply.answers, { note: "approved" });
@@ -158,8 +164,8 @@ test("copied Board serves health, REST and live SSE updates on an isolated loopb
     assert.equal(data.ok, true);
     assert.equal(data.pid, child.pid);
     assert.equal(data.home, cwd);
-    assert.equal(data.protocolMajor, 1);
-    assert.deepEqual(data.capabilities, ["rest", "sse", "web"]);
+    assert.equal(data.protocolMajor, 2);
+    assert.deepEqual(data.capabilities, ["rest", "sse", "web", "scoped-assets"]);
 
     const token = new URL(report.openUrl).searchParams.get("token");
     assert.ok(token);

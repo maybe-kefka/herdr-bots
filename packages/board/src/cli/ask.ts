@@ -5,18 +5,17 @@ import { readTask } from "@herdr-bots/collab/storage";
 import { isCommandItem } from "@herdr-bots/collab/assets";
 import { createBoardItem, createTaskAskEntry } from "@herdr-bots/collab/asks";
 import { taskActorFromEnv } from "@herdr-bots/collab/task-service";
-import { taskStoreHomeFromEnv } from "@herdr-bots/collab/task-workers";
 import {
-  isTaskId, parseFieldSpec, parseSpecFields, validateFields, type BoardField, type BoardItem, type TaskRecord,
+  parseFieldSpec, parseSpecFields, validateFields, type BoardField, type BoardItem, type TaskRecord,
 } from "@herdr-bots/protocol";
 import { boardBridge, type BoardBridge } from "../client/board-client.js";
 import { taskResponse } from "@herdr-bots/protocol/responses";
-import { commandRequest, commandTaskId, connectCommandBoard } from "../client/command-board.js";
+import { commandRequest } from "../client/command-board.js";
 import { tokenUrlFor } from "../client/discovery.js";
-import { offlineTaskId } from "./task-binding.js";
 import { taskActorInputFromEnv } from "../workspace/agent-env.js";
-import { parseJsonc, resolveBotsPaths } from "@herdr-bots/bots/workspace";
-import { addWorkspaceOption, workspaceHomeOpts } from "./workspace.js";
+import { parseJsonc } from "@herdr-bots/bots/workspace";
+import { addWorkspaceOption } from "./workspace.js";
+import { resolveCliTaskScope } from "./task-scope.js";
 
 interface AskSpec {
   title?: string;
@@ -129,26 +128,9 @@ Examples:
         ...((opts.artifact as string[] | undefined) ?? []),
       ];
 
-      const paths = resolveBotsPaths(workspaceHomeOpts(opts));
-      const explicit = typeof opts.taskId === "string" ? opts.taskId.trim() : undefined;
-      const taskHome = opts.home || opts.global ? paths.home : taskStoreHomeFromEnv(process.env) ?? paths.home;
-      const { enabled, info: boardInfo } = await connectCommandBoard({
-        home: paths.home, boardEnabled: opts.board, bridge,
-        storeHome: (explicit ?? process.env.BOTS_TASK_ID) ? taskHome : paths.home,
+      const { enabled, info: boardInfo, taskId, home } = await resolveCliTaskScope({
+        opts, bridge, boardEnabled: opts.board,
       });
-      const standalone = opts.task === false;
-      if (standalone && explicit !== undefined) throw new Error("Choose either --no-task or --task-id.");
-      const mode = standalone ? "standalone" : "command";
-      const taskId = explicit ?? (boardInfo
-        ? await commandTaskId(bridge, boardInfo, {
-          actor: taskActorInputFromEnv(process.env),
-          binding: process.env.BOTS_TASK_ID?.trim(),
-          mode,
-        })
-        : offlineTaskId(taskHome, process.env, mode));
-      if (standalone && taskId) throw new Error("--no-task cannot override a per-task Owner or Worker binding.");
-      if (taskId !== undefined && !isTaskId(taskId)) throw new Error(`Invalid task id "${taskId}"`);
-      const home = taskId ? taskHome : paths.home;
       const input = { title, summary, scope, replyTo, fields, files, artifacts: artifactIds };
       let item: BoardItem;
       let task: TaskRecord | undefined;

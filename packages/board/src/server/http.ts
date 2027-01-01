@@ -94,6 +94,22 @@ export function sendJson(
   res.end(body);
 }
 
+export function sendRouteError(res: ServerResponse, error: unknown): void {
+  const statusCode = (error as { statusCode?: number }).statusCode ?? 500;
+  const message = error instanceof Error ? error.message : String(error);
+  const code = (error as { code?: unknown }).code;
+  const details = (error as { details?: unknown }).details;
+  let payload: Record<string, unknown> = isRecord(details) ? { ...details } : {};
+  if (code === "artifact_referenced" && isRecord(payload.references)) {
+    payload = { references: payload.references };
+  }
+  sendJson(res, statusCode, {
+    ...payload,
+    error: message,
+    ...(typeof code === "string" && code ? { code } : {}),
+  });
+}
+
 export function sendText(res: ServerResponse, status: number, text: string): void {
   if (res.writableEnded) return;
   res.writeHead(status, {

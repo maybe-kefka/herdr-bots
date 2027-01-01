@@ -1,4 +1,5 @@
 import { isTaskId } from "./tasks.js";
+import { isAssetScope } from "./asset-scope.js";
 import { validateTaskRecord } from "./task-validation.js";
 import type { TaskHandlerCatalogPayload } from "./task-handlers.js";
 import { isRecord, type BoardArtifactView } from "./types.js";
@@ -15,7 +16,7 @@ type ResponseTaskContext = { state: "none" } | { state: "active" | "stale"; task
 export function isArtifactView(value: unknown): value is BoardArtifactView {
   return isRecord(value) && typeof value.id === "string" && value.id.length > 0 &&
     (value.name === null || typeof value.name === "string") && typeof value.title === "string" &&
-    (value.scope === null || typeof value.scope === "string") &&
+    (value.scope === null || typeof value.scope === "string") && isAssetScope(value.assetScope) &&
     (value.kind === "html" || value.kind === "images" || value.kind === "markdown" || value.kind === "file" || value.kind === "url") &&
     (value.sourceType === "local" || value.sourceType === "url") && typeof value.source === "string" &&
     (value.entry === null || typeof value.entry === "string") && typeof value.home === "string" &&

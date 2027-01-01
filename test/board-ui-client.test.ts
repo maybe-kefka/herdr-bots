@@ -4,9 +4,15 @@ import { resolveObjectURL } from "node:buffer";
 import { createServer } from "node:http";
 import test, { type TestContext } from "node:test";
 import * as client from "@herdr-bots/board-ui";
-import { artifactEntryUrl, artifactOpenHref } from "@herdr-bots/board-ui/entities/artifact/model";
+import {
+  artifactAssetScopeLabel, artifactEntryUrl, artifactKey, artifactOpenHref, artifactReferenceConflict,
+  artifactReferenceConflictMessage, artifactScopeLabels, artifactScopes, filterArtifacts,
+} from "@herdr-bots/board-ui/entities/artifact/model";
 import { taskAttachmentView } from "@herdr-bots/board-ui/entities/task/model";
-import { fetchBoardFile, fetchFsFile, fetchFsTree, fetchTasks, requestInterruptTerminal, requestTerminalInput, requestTerminalResize } from "@herdr-bots/board-ui/shared/api/endpoints";
+import {
+  fetchArtifactsSnapshot, fetchBoardFile, fetchBoardHealth, fetchFsFile, fetchFsTree, fetchTasks,
+  requestInterruptTerminal, requestTerminalInput, requestTerminalResize,
+} from "@herdr-bots/board-ui/shared/api/endpoints";
 
 function injectBoard(t: TestContext, apiBase: string, token: string) {
   Object.defineProperty(globalThis, "window", { configurable: true, value: { __HERDR_BOARD__: { apiBase, token } } });
@@ -168,6 +174,7 @@ test("active content never gets a navigable same-origin preview and downloads ar
 test("artifact sandboxes use their own read path and external links stay independent of Board credentials", t => {
   const local = {
     id: "a1", name: null, title: "Gallery", scope: null, kind: "images", entry: null,
+    assetScope: { kind: "workspace", workspaceId: "ws-1" },
     sourceType: "local", source: "images", home: "/ws", workspace: "ws", isDirectory: true,
     sandboxPath: "/a/read-id/", exists: true, createdAt: "", updatedAt: "",
   } as const;
@@ -209,4 +216,94 @@ test("an injected Board prefix and bearer apply to terminal writes and condition
     { method: "GET", url: "/proxy/board/api/fs/tree?home=%2Fws&path=a%20b", auth: "Bearer test-token",
       contentType: undefined, etag: '"rev1"', body: "" },
   ]);
+});
+
+
+test("Board protocol negotiation validates health handshake and reports actionable diagnostics", async t => {
+  const compatible = {
+    ok: true, protocolMajor: 2, capabilities: ["rest", "sse", "web", "scoped-assets"],
+  };
+  assert.equal(client.boardProtocolCompatible(compatible), true);
+  assert.equal(client.boardWebEnabled(compatible), true);
+  assert.equal(client.boardProtocolIssue(compatible), null);
+
+  const old = { ok: true, protocolMajor: 1, capabilities: ["rest", "sse", "web"] };
+  assert.equal(client.boardProtocolCompatible(old), false);
+  const oldIssue = client.boardProtocolIssue(old);
+  assert.ok(oldIssue);
+  assert.match(oldIssue, /protocolMajor=1/);
+  assert.match(oldIssue, /capabilities=\[rest, sse, web\]/);
+  assert.match(oldIssue, /protocolMajor=2/);
+  assert.match(oldIssue, /scoped-assets/);
+  assert.match(oldIssue, /board stop/);
+
+  const missingCapability = { protocolMajor: 2, capabilities: ["rest", "sse", "web"] };
+  assert.equal(client.boardProtocolCompatible(missingCapability), false);
+  assert.match(client.boardProtocolIssue(missingCapability) ?? "", /scoped-assets/);
+
+  const withoutWeb = { protocolMajor: 2, capabilities: ["rest", "sse", "scoped-assets"] };
+  assert.equal(client.boardProtocolCompatible(withoutWeb), true);
+  assert.equal(client.boardWebEnabled(withoutWeb), false);
+  assert.match(client.boardProtocolIssue(withoutWeb) ?? "", /Web/);
+  assert.match(client.boardHealthIssue(new Error("connection refused")) ?? "", /api\/health/);
+  assert.match(client.boardHealthIssue(new Error("connection refused")) ?? "", /board stop/);
+
+  const request = t.mock.method(globalThis, "fetch", async () => Response.json(compatible));
+  assert.deepEqual(await fetchBoardHealth(), compatible);
+  const [url, init] = request.mock.calls[0].arguments;
+  assert.equal(url, "/api/health");
+  assert.ok(init);
+  assert.equal(init.credentials, "same-origin");
+});
+
+test("v3 artifacts keep id-based identity while filtering and displaying assetScope plus legacy scope", () => {
+  const base = {
+    id: "art-1", name: "proto-name", title: "Proto", scope: "review",
+    assetScope: { kind: "workspace" as const, workspaceId: "ws-1" },
+    kind: "url" as const, sourceType: "url" as const, source: "https://example.org",
+    entry: null, home: "/ws", workspace: "/ws", sandboxPath: null, isDirectory: false, exists: true,
+    createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z",
+  };
+  const taskScoped = {
+    ...base,
+    id: "art-2", name: "proto-name", scope: "legacy-task",
+    assetScope: { kind: "task" as const, taskId: "task-1" },
+  };
+  assert.equal(artifactKey(base), "/ws|art-1");
+  assert.equal(artifactAssetScopeLabel(base), "workspace:ws-1");
+  assert.deepEqual(artifactScopeLabels(base), ["workspace:ws-1", "review"]);
+  assert.deepEqual(artifactScopeLabels(taskScoped), ["task:task-1", "legacy-task"]);
+  assert.deepEqual(artifactScopes([base, taskScoped]), ["legacy-task", "review", "task:task-1", "workspace:ws-1"]);
+  assert.deepEqual(filterArtifacts([base, taskScoped], { workspace: "all", scope: "task:task-1", query: "" }).map(item => item.id), ["art-2"]);
+  assert.deepEqual(filterArtifacts([base, taskScoped], { workspace: "all", scope: "review", query: "proto-name" }).map(item => item.id), ["art-1"]);
+});
+
+test("artifact reference conflicts expose Task and Ask counts with an explicit conflict message", () => {
+  const conflict = new client.ApiError("still referenced", 409, "artifact_referenced", {
+    code: "artifact_referenced",
+    references: { tasks: 2, asks: 3, total: 5 },
+  });
+  assert.deepEqual(artifactReferenceConflict(conflict), { tasks: 2, asks: 3, total: 5 });
+  const message = artifactReferenceConflictMessage({ tasks: 2, asks: 3, total: 5 });
+  assert.match(message, /2 个 Task/);
+  assert.match(message, /3 个 Ask/);
+  assert.match(message, /5 处/);
+  assert.match(message, /未删除/);
+  assert.equal(artifactReferenceConflict(new client.ApiError("not found", 404, "not_found")), null);
+  assert.equal(artifactReferenceConflict(new Error("boom")), null);
+  const plain = { status: 409, code: "artifact_referenced", references: { tasks: 1, asks: 0, total: 1 } };
+  assert.deepEqual(artifactReferenceConflict(plain), { tasks: 1, asks: 0, total: 1 });
+  assert.match(artifactReferenceConflictMessage({ tasks: 1, asks: 0, total: 1 }), /1 个 Task/);
+});
+
+test("artifact and item snapshots reject malformed v3 payloads missing assetScope", async t => {
+  t.mock.method(globalThis, "fetch", async (input: string) => Response.json(input.includes("/api/artifacts")
+    ? {
+      hostHome: "/ws", workspaces: ["/ws"],
+      artifacts: [{ id: "art-1", name: null, title: "Missing scope", scope: null }],
+    }
+    : { hostHome: "/ws", workspaces: ["/ws"], items: [{ id: "q-1", home: "/ws", title: "Missing scope" }] }));
+  await assert.rejects(fetchArtifactsSnapshot(), /v3 artifact views with assetScope/);
+  const { fetchItemsSnapshot } = await import("@herdr-bots/board-ui/shared/api/endpoints");
+  await assert.rejects(fetchItemsSnapshot(), /v3 items with assetScope/);
 });

@@ -3,11 +3,11 @@ import { Icon } from "../../shared/ui/Icon.js";
 import { Dot } from "../../shared/ui/Dot.js";
 import { baseName } from "../../shared/lib/path.js";
 import { relativeTime } from "../../shared/lib/text.js";
-import { itemKey, itemStatusText, itemDotClass } from "../../entities/ask-item/model.js";
+import { itemAssetScopeLabel, itemKey, itemStatusText, itemDotClass } from "../../entities/ask-item/model.js";
 import type { BoardItem } from "../../entities/ask-item/types.js";
 import type { TerminalView } from "../../entities/terminal/types.js";
 import type { ArtifactView } from "../../entities/artifact/types.js";
-import { artifactKey, artifactKindLabel } from "../../entities/artifact/model.js";
+import { artifactAssetScopeLabel, artifactKey, artifactKindLabel } from "../../entities/artifact/model.js";
 import { AskForm } from "../../features/ask-form/AskForm.js";
 import { ArtifactPreview } from "../../features/artifact-preview/ArtifactPreview.js";
 import type { DraftMap, ErrorMap } from "../../features/ask-form/model.js";
@@ -85,6 +85,10 @@ export function ItemDetail({
           </span>
           <span class="text-line-strong" aria-hidden="true">·</span>
           <span class="text-muted">{metaParts.join(" · ")}</span>
+          <span class="rounded-[5px] border border-hairline bg-subtle px-1.5 py-px font-mono text-[10.5px] text-muted" data-item-asset-scope={itemAssetScopeLabel(item)} data-item-scope-kind={item.assetScope.kind}>
+            {itemAssetScopeLabel(item)}
+          </span>
+          {item.scope ? <span class="rounded-[5px] border border-hairline bg-subtle px-1.5 py-px text-[10.5px] text-muted" data-item-scope-label={item.scope}>{item.scope}</span> : null}
           {item.replyTo ? (
             <button
               type="button"
@@ -128,6 +132,10 @@ export function ItemDetail({
                   <Icon name="artifact" size={13} />
                   <span>{artifact.title}</span>
                   <span class="text-[10.5px] text-muted">{artifactKindLabel(artifact.kind)}</span>
+                  <span class="font-mono text-[10.5px] text-muted" data-artifact-asset-scope={artifactAssetScopeLabel(artifact)} data-artifact-scope-kind={artifact.assetScope.kind}>
+                    {artifactAssetScopeLabel(artifact)}
+                  </span>
+                  {artifact.scope ? <span class="text-[10.5px] text-muted" data-artifact-scope-label={artifact.scope}>{artifact.scope}</span> : null}
                 </button>
               );
             })}

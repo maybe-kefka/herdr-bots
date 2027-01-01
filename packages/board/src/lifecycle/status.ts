@@ -2,7 +2,7 @@ import { isRecord } from "@herdr-bots/protocol";
 import { discoverBoard, findBoardHcTerminal, postBoardJson, tokenUrlFor } from "../client/discovery.js";
 import type { BoardServerInfo } from "../client/types.js";
 import type { BoardStartOptions, BoardStatusReport } from "./types.js";
-import { discoveryOptions, lifecycleFromHealth, resolveBoardOptions } from "./helpers.js";
+import { assertBoardHealth, discoveryOptions, lifecycleFromHealth, resolveBoardOptions } from "./helpers.js";
 
 export {
   acquireBoardSessionSync, releaseBoardSessionSync, registerBoardWorkspace, registerBoardWorkspaceSync,
@@ -55,6 +55,7 @@ export async function describeBoardInstance(
   options: { requestedHome: string; hcTerminal?: string | null; source?: string | null; env?: NodeJS.ProcessEnv } = { requestedHome: info.home },
 ): Promise<BoardStatusReport> {
   const hcTerminal = options.hcTerminal ?? findBoardHcTerminal(info, { env: options.env });
+  await assertBoardHealth(info);
   let workspaces = [info.home];
   let defaultWorkspace: string | undefined;
   let defaultWorkspaceSource: "host" | "config" | "board" | undefined;

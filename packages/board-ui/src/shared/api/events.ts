@@ -1,3 +1,19 @@
+import { isRecord } from "@herdr-bots/protocol/types";
+
+export interface BoardHandshakeFields {
+  readonly protocolMajor?: unknown;
+  readonly capabilities?: unknown;
+}
+
+// Health responses and SSE ready frames carry the same protocol handshake fields.
+export function readBoardHandshake(data: unknown): BoardHandshakeFields {
+  if (!isRecord(data)) return {};
+  return {
+    ...(data.protocolMajor !== undefined ? { protocolMajor: data.protocolMajor } : {}),
+    ...(data.capabilities !== undefined ? { capabilities: data.capabilities } : {}),
+  };
+}
+
 // One parser per connection. Discard an incomplete frame if the connection ends.
 function eventParser(emit: (name: string, data: string) => void) {
   const decoder = new TextDecoder();

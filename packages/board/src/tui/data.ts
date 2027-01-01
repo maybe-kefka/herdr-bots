@@ -1,8 +1,11 @@
 import { answerBoardItemEntry, listBoardItems, readBoardItem } from "@herdr-bots/collab/asks";
 import { tryDeliverBoardItem } from "@herdr-bots/collab/delivery";
-import type { BoardItem } from "@herdr-bots/protocol";
+import { isRecord, type BoardItem } from "@herdr-bots/protocol";
+import { isCommandItem } from "@herdr-bots/collab/assets";
 import { baseUrlFor, discoverBoard, postBoardJson, tokenUrlFor } from "../client/discovery.js";
-import { boardWebEnabled } from "../client/health.js";
+import {
+  assertBoardProtocol, boardProtocolCompatible, boardProtocolError, boardWebEnabled,
+} from "../client/health.js";
 import type { BoardServerInfo } from "../client/types.js";
 import { runtimeEntries } from "../config/runtime-entries.js";
 import type { BoardTerminalView } from "@herdr-bots/protocol/terminal-types";
@@ -11,6 +14,7 @@ export type TuiConnectionState = "live" | "reconnecting" | "offline";
 export interface TuiDataSourceEventHandlers {
   onEvent(event: string, data: unknown): void;
   onState(state: TuiConnectionState): void;
+  onError?(message: string): void;
 }
 export interface BoardTuiDataSource {
   readonly kind: "online" | "offline";
@@ -37,6 +41,13 @@ export class BoardTuiHttpError extends Error {
 function apiBase(info: BoardServerInfo): string {
   return baseUrlFor(info.host, info.port).replace(/\/+$/, "");
 }
+function validateReadyEvent(data: unknown, onError: (message: string) => void): string | null {
+  if (boardProtocolCompatible(data)) return null;
+  const message = boardProtocolError(data);
+  onError(message);
+  return message;
+}
+
 function displayBase(info: BoardServerInfo): string {
   return baseUrlFor(info.host, info.port, info.publicUrl).replace(/\/+$/, "");
 }
@@ -79,6 +90,30 @@ export function createOnlineBoardTuiSource(
   let closed = false;
   let activeAbort: AbortController | null = null;
   let retryTimer: NodeJS.Timeout | null = null;
+  let protocolChecked = false;
+  let protocolError: string | null = null;
+  async function assertProtocol(): Promise<void> {
+    if (protocolError) throw new BoardTuiHttpError(protocolError, 426);
+    if (protocolChecked) return;
+    let response: Response;
+    try {
+      response = await fetch(`${apiBase(info)}/api/health`, { signal: AbortSignal.timeout(8000) });
+    } catch (error) {
+      throw new BoardTuiHttpError(error instanceof Error ? error.message : String(error), 0);
+    }
+    let payload: unknown = null;
+    try { payload = await response.json(); } catch { payload = null; }
+    if (!response.ok) throw new BoardTuiHttpError(`HTTP ${response.status}`, response.status);
+    if (!boardProtocolCompatible(payload)) {
+      protocolError = boardProtocolError(payload);
+      throw new BoardTuiHttpError(protocolError, 426);
+    }
+    protocolChecked = true;
+  }
+  async function request<T>(path: string, options: Parameters<typeof jsonRequest>[2] = {}): Promise<T> {
+    await assertProtocol();
+    return jsonRequest<T>(info, path, options);
+  }
   return {
     kind: "online",
     home,
@@ -89,30 +124,39 @@ export function createOnlineBoardTuiSource(
       return webEnabled ? tokenUrlFor(info, itemId) : null;
     },
     async fetchItems() {
-      const data = await jsonRequest<{ items?: BoardItem[] }>(info, "/api/items");
-      return Array.isArray(data.items) ? data.items : [];
+      const data = await request<{ items?: BoardItem[] }>("/api/items");
+      if (!Array.isArray(data.items) || !data.items.every(isCommandItem)) {
+        throw new BoardTuiHttpError("看板返回了无效的卡片数据", 502);
+      }
+      return data.items;
     },
     async fetchTerminals() {
-      const data = await jsonRequest<{ available?: boolean; terminals?: BoardTerminalView[] }>(info, "/api/terminals?scope=all");
+      const data = await request<{ available?: boolean; terminals?: BoardTerminalView[] }>("/api/terminals?scope=all");
       return { available: Boolean(data.available), terminals: Array.isArray(data.terminals) ? data.terminals : [] };
     },
     async submitAnswers(item, answers) {
-      const data = await jsonRequest<{ item?: BoardItem }>(info, "/api/items/submit", {
+      const data = await request<{ item?: BoardItem }>("/api/items/submit", {
         method: "POST", body: { home: item.home, id: item.id, answers },
       });
-      if (!data.item) throw new BoardTuiHttpError("看板未返回更新后的卡片", 502);
+      if (!data.item || !isCommandItem(data.item)) throw new BoardTuiHttpError("看板未返回更新后的卡片", 502);
       return data.item;
     },
     async deliverItem(item, replyTo) {
       const body: Record<string, unknown> = { home: item.home, id: item.id };
       if (replyTo) body.replyTo = replyTo;
-      const data = await jsonRequest<{ item?: BoardItem }>(info, "/api/items/deliver", { method: "POST", body });
-      if (!data.item) throw new BoardTuiHttpError("看板未返回更新后的卡片", 502);
+      const data = await request<{ item?: BoardItem }>("/api/items/deliver", { method: "POST", body });
+      if (!data.item || !isCommandItem(data.item)) throw new BoardTuiHttpError("看板未返回更新后的卡片", 502);
       return data.item;
     },
     subscribe(handlers) {
+      let protocolFailed = false;
       const run = async (): Promise<void> => {
         if (closed) return;
+        try { await assertProtocol(); } catch (error) {
+          handlers.onError?.(error instanceof Error ? error.message : String(error));
+          handlers.onState("offline");
+          return;
+        }
         const controller = new AbortController();
         activeAbort = controller;
         try {
@@ -125,6 +169,32 @@ export function createOnlineBoardTuiSource(
           const reader = response.body.getReader();
           const decoder = new TextDecoder();
           let buffer = "";
+          const processFrame = (frame: string): boolean => {
+            let event = "message";
+            const dataLines: string[] = [];
+            for (const line of frame.split(/\r?\n/)) {
+              if (line.startsWith("event:")) event = line.slice(6).trim();
+              else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
+            }
+            if (dataLines.length === 0) return true;
+            try {
+              const data: unknown = JSON.parse(dataLines.join("\n"));
+              if (event === "ready") {
+                const readyError = validateReadyEvent(data, message => handlers.onError?.(message));
+                if (readyError) {
+                  protocolFailed = true;
+                  protocolError = readyError;
+                  controller.abort();
+                  return false;
+                }
+                webEnabled = boardWebEnabled(data);
+              }
+              handlers.onEvent(event, data);
+            } catch {
+              /* ignore malformed frame */
+            }
+            return true;
+          };
           while (!closed && !controller.signal.aborted) {
             const { done, value } = await reader.read();
             if (done) break;
@@ -134,20 +204,7 @@ export function createOnlineBoardTuiSource(
               const frame = buffer.slice(0, separator);
               buffer = buffer.slice(separator + 2);
               separator = buffer.indexOf("\n\n");
-              let event = "message";
-              const dataLines: string[] = [];
-              for (const line of frame.split(/\r?\n/)) {
-                if (line.startsWith("event:")) event = line.slice(6).trim();
-                else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
-              }
-              if (dataLines.length === 0) continue;
-              try {
-                const data: unknown = JSON.parse(dataLines.join("\n"));
-                if (event === "ready") webEnabled = boardWebEnabled(data);
-                handlers.onEvent(event, data);
-              } catch {
-                /* ignore malformed frame */
-              }
+              if (!processFrame(frame)) return;
             }
           }
         } catch {
@@ -155,7 +212,7 @@ export function createOnlineBoardTuiSource(
         } finally {
           if (activeAbort === controller) activeAbort = null;
         }
-        if (closed) return;
+        if (closed || protocolFailed) return;
         handlers.onState("reconnecting");
         retryTimer = setTimeout(() => { retryTimer = null; void run(); }, 1000);
         retryTimer.unref?.();
@@ -227,21 +284,27 @@ export async function resolveBoardTuiSource(options: {
   registerWorkspace?: boolean;
 }): Promise<BoardTuiDataSource> {
   const env = options.env ?? process.env;
+  let discovery: Awaited<ReturnType<typeof discoverBoard>>;
   try {
     const settings = resolveBoardSettings({ home: options.home, env });
-    const discovery = await discoverBoard(options.home, {
+    discovery = await discoverBoard(options.home, {
       env, host: settings.host, port: settings.port, publicUrl: settings.publicUrl,
     });
-    if (discovery.running && discovery.info) {
-      if (options.registerWorkspace) {
-        try {
-          await postBoardJson(discovery.info, "POST", "/api/workspaces/register", { home: options.home }, 2000);
-        } catch { /* keep direct connection */ }
-      }
-      return createOnlineBoardTuiSource(discovery.info, { home: options.home });
-    }
   } catch {
-    /* offline fallback */
+    return createOfflineBoardTuiSource(options.home, env);
+  }
+  if (discovery.running && discovery.info) {
+    const health = await postBoardJson(discovery.info, "GET", "/api/health");
+    if (!health.ok || !isRecord(health.data)) {
+      throw new Error(`Board health check failed (${health.error || `HTTP ${health.status}`}). Restart the Board and retry.`);
+    }
+    assertBoardProtocol(health.data);
+    if (options.registerWorkspace) {
+      try {
+        await postBoardJson(discovery.info, "POST", "/api/workspaces/register", { home: options.home }, 2000);
+      } catch { /* keep direct connection */ }
+    }
+    return createOnlineBoardTuiSource(discovery.info, { home: options.home });
   }
   return createOfflineBoardTuiSource(options.home, env);
 }

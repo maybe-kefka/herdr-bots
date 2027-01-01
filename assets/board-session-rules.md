@@ -2,7 +2,7 @@
 
 ## User decisions
 
-When progress requires a user decision, choice, approval or confirmation, use `board ask` with structured fields (`--field` or `--spec`). Give explicit options when possible. Wait for `[BOARD_REPLY]` before the dependent step. Register previews with `board artifact add <path-or-url>` and attach them with `board ask --artifact <id>`.
+When progress requires a user decision, choice, approval or confirmation, use `board ask` with structured fields (`--field` or `--spec`). Give explicit options when possible. Wait for `[BOARD_REPLY]` before the dependent step. Register previews with `board artifact add <path-or-url>` and attach them with `board ask --artifact <id>`. Artifact commands share the Ask scope rules; `--task-id <id>` and `--no-task` obey the same binding, context and stale checks.
 
 ## Direct Board interaction
 
@@ -24,7 +24,7 @@ Only the current Owner may bind Workers with `board task run <bot> --task-id <id
 
 As a resident Owner, use `board task use <id>` on each Task in an idle-time `[TASK_DIGEST]`. This selects the Task and prints its unread events (`--json` supported). Reading leaves responses pending. Use `--ack <eventId>` on replies for the events addressed.
 
-Inspect with `board task use`. For a standalone Ask, clear the selection first with `board task use --clear` or keep it and run `board ask --no-task` once. A valid selection supplies the Task for show, reply, handoff, done, Ask and authorized dispatch. Delivery for another Task or a digest makes the selection stale and blocks implicit writes. Reselect or override one call with `--task-id <id>`, e.g. `board ask --task-id <id>`.
+Inspect with `board task use`. For a standalone Ask, clear the selection first with `board task use --clear` or keep it and run `board ask --no-task` once. A valid selection supplies the Task for show, reply, handoff, done, Ask, `board artifact` and authorized dispatch. Delivery for another Task or a digest makes the selection stale and blocks implicit writes. Reselect or override one call with `--task-id <id>`, e.g. `board ask --task-id <id>`.
 
 ## Per-task Owner
 

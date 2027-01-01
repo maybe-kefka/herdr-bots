@@ -235,7 +235,7 @@ test("Worker previews resolve a legacy Owner in the caller workspace without mig
   assert.equal(plan.taskDir, boardTaskDir(callerCwd, task.id));
   assert.equal(resolveLaunchTask(home, { callerCwd, taskId: task.id, hostHome: null }, { HC_TERMINAL_ID: "other" })?.workerTaskHome, home);
   assert.equal(existsSync(boardPaths(home).dir), false);
-  assert.throws(() => prepareTaskWorkerDispatch(plan, env), /Stop the running Board/);
+  assert.throws(() => prepareTaskWorkerDispatch(plan, env), /board migrate --dry-run --json/);
   assert.equal(existsSync(database), false);
   assert.deepEqual(snapshot(callerCwd), before);
 });

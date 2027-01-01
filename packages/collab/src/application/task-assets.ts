@@ -1,15 +1,16 @@
 // Task-linked Ask: one board item shared by the task timeline and the global inbox.
 import type { BoardField, BoardItem } from "@herdr-bots/protocol/types";
 import { currentTaskOwner, isTaskId, type TaskActor, type TaskRecord } from "@herdr-bots/protocol/tasks";
-import { commitTaskWithResult, readTaskOrNull, withTaskLocks, type TaskLocks } from "../adapters/storage.js";
+import { commitTaskWithResult, withTaskLocks, type TaskLocks } from "../adapters/storage.js";
 import { createBoardItem, readBoardItem } from "../capabilities/asks/items.js";
 import { checkTaskPermission } from "../task/permissions.js";
-import { answerTaskAsk, openTaskAsk } from "../task/records.js";
+import { openTaskAsk } from "../task/records.js";
 import { TaskStoreError } from "../model/errors.js";
-import { saveBoardAnswers } from "../capabilities/asks/answers.js";
 import { ownerTurn, ownerTurnAsync, type Turn } from "../adapters/turn-probe.js";
 import { withLaunchReceipt } from "../task/ack.js";
 import { ownerReceipts } from "./task-ack-impl.js";
+import { createCollaboration, taskCapabilities } from "./scoped.js";
+import { taskCapabilityHooks } from "./task-hooks.js";
 
 export { BoardFilePreviewError } from "../model/errors.js";
 export {
@@ -90,6 +91,8 @@ function createAskItem(
       scope: input.scope ?? null,
       replyTo: input.replyTo?.trim() || asker.terminalId || null,
       taskId: task.id,
+      askerRoleId: asker.id,
+      askedEpoch: task.ownerEpoch,
       fields: [...(input.fields ?? [])],
       files: [...(input.files ?? [])],
       ...(input.artifacts?.length ? { artifacts: [...input.artifacts] } : {}),
@@ -98,6 +101,7 @@ function createAskItem(
     });
     return { item, askerId: asker.id };
   } catch (error) {
+    if (error instanceof TaskStoreError) throw error;
     throw new TaskStoreError(error instanceof Error ? error.message : String(error), 400);
   }
 }
@@ -106,22 +110,22 @@ export async function answerBoardItemEntryAsync(
   home: string, id: string, rawAnswers: unknown, options: { noSend?: boolean } = {},
 ) {
   const { taskId } = readBoardItem(home, id);
-  return withTaskLocks(home, taskId ?? [], held => answerBoardItemEntry(home, id, rawAnswers, options, held));
+  return withTaskLocks(home, taskId ?? [], () => answerBoardItemEntry(home, id, rawAnswers, options));
 }
 
 export function answerBoardItemEntry(
   home: string,
   id: string,
   rawAnswers: unknown,
-  options: { noSend?: boolean } = {}, held?: TaskLocks,
+  options: { noSend?: boolean } = {},
 ): { item: BoardItem; task: TaskRecord | null } {
-  const { taskId } = readBoardItem(home, id);
-  if (!taskId || !readTaskOrNull(home, taskId)) {
-    return { item: saveBoardAnswers(home, id, rawAnswers, options), task: null };
+  const current = readBoardItem(home, id);
+  if (current.assetScope.kind === "workspace") {
+    return createCollaboration({ home }).workspace(current.assetScope.workspaceId).asks.answer(id, rawAnswers, options);
   }
-  const { task, value: item } = commitTaskWithResult(home, taskId, current => {
-    const value = saveBoardAnswers(home, id, rawAnswers, options);
-    return { task: answerTaskAsk(current, value.id), value };
-  }, held);
-  return { item, task };
+  const capabilities = taskCapabilities({
+    home, taskId: current.assetScope.taskId, actor: { kind: "human" },
+    hooks: taskCapabilityHooks(home),
+  });
+  return capabilities.asks.answer(id, rawAnswers, options);
 }

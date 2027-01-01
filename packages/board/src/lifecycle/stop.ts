@@ -5,7 +5,7 @@ import { isPidAlive } from "@herdr-bots/collab/io";
 import { BOARD_TERMINAL_NAME } from "../client/types.js";
 import { discoverBoard, findBoardHcTerminal, postBoardJson, probeBoardHealth, readBoardServerInfo } from "../client/discovery.js";
 import { hcAvailable, hcRun, type HcExecOptions } from "@herdr-bots/hc/cli";
-import { discoveryOptions, resolveBoardOptions, sleep } from "./helpers.js";
+import { assertBoardHealth, discoveryOptions, resolveBoardOptions, sleep } from "./helpers.js";
 import { cleanupFinishedBoardTerminals } from "./background.js";
 import type { BoardStartOptions, StopBoardResult } from "./types.js";
 
@@ -33,6 +33,7 @@ export async function stopBoard(options: BoardStartOptions): Promise<StopBoardRe
     };
   }
   const info = discovery.info;
+  await assertBoardHealth(info);
   const hcTerminal = discovery.hcTerminal ?? (hcAvailable(hcOptions) ? findBoardHcTerminal(info, hcOptions) : null);
   const response = await postBoardJson(info, "POST", "/api/shutdown");
   if (!response.ok && isPidAlive(info.pid)) {

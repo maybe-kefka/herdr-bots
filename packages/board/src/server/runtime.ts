@@ -3,9 +3,8 @@ import { createServer } from "node:http";
 import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { atomicWriteJson } from "../client/io.js";
 import { baseUrlFor, readBoardServerInfo } from "../client/discovery.js";
-import { isRecord } from "@herdr-bots/protocol";
 import { HcFramedClient, type HcEventNotification, type HcEventSnapshot } from "@herdr-bots/hc";
-import { handlePreflight, sendJson, sendText, serveAsset, tokenEquals } from "./http.js";
+import { handlePreflight, sendRouteError, sendJson, sendText, serveAsset, tokenEquals } from "./http.js";
 import { keepBoardWalOpen } from "@herdr-bots/collab/maintenance";
 import { readBoardOrigin } from "../config/board-address.js";
 import { DEFAULT_OWNER_IDLE_DEBOUNCE_MS } from "@herdr-bots/collab/liveness-owner";
@@ -153,15 +152,7 @@ export class BoardServerRuntime extends BoardServerTerminalStreamRoutes implemen
       if (await this.handleTerminalApi(req, res, url, method, pathname)) return;
       sendJson(res, 404, { error: "not found" });
     } catch (error) {
-      const statusCode = (error as { statusCode?: number }).statusCode ?? 500;
-      const message = error instanceof Error ? error.message : String(error);
-      const code = (error as { code?: unknown }).code;
-      const details = (error as { details?: unknown }).details;
-      sendJson(res, statusCode, {
-        ...(isRecord(details) ? details : {}),
-        error: message,
-        ...(typeof code === "string" && code ? { code } : {}),
-      });
+      sendRouteError(res, error);
     }
   }
 

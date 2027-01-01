@@ -1,12 +1,10 @@
 # Choose a team and make the first handoff
 
-Start with one writer and a check that could fail; add a role only for a separately testable result or open question. Keep **one writer per shared target** and one direct owner per assignment. Give concurrent writers separate copies or worktrees. Split by independent section, first-use instructions (fresh reader gets only the public copy), competing options (identical constraints, tie-break at agreed budget), many items (batches or dynamic claims), and cross-repo contracts (one passing and one rejected frozen input first).
-
-Accept each stage before the next; for disputes require a reproducible counterexample and name the decision owner. Freeze drafts before comparison.
+Start with one writer and a check that could fail; add a role only for a separately testable result or open question. Keep **one writer per shared target**, one direct owner per assignment and separate copies or worktrees for concurrent writers. Split by independent section, first-use instructions, competing options under identical constraints, batchable items or cross-repo contracts tested on one passing and one rejected frozen input. Accept each stage before the next and resolve disputes with a reproducible counterexample and a named decision owner.
 
 ## New project
 
-Fresh project root in an `hc` terminal with notifications, Bash, Node.js 22.19+, configured Pi CLI and complete Skill at `.agents/skills/herdr-bots/` (see [setup](install-and-setup.md)). Stay in that root; explicit `--home "$PWD"` protects any inherited workspace. Stop on failure or an existing sample destination.
+Use a fresh project root in an `hc` terminal with notifications, Bash, Node.js 22.19+, configured Pi CLI and full Skill at `.agents/skills/herdr-bots/` ([setup](install-and-setup.md)); `--home "$PWD"` avoids any inherited workspace. Stop on failure or an existing sample destination.
 
 ```bash
 skill=.agents/skills/herdr-bots
@@ -21,13 +19,13 @@ node "$cli" team resolve first-review --all --cwd . --json --home "$PWD"
 node "$cli" team resolve first-review --cwd . --json --home "$PWD"
 ```
 
-The [manifest](examples/first-review/team.jsonc) defines dispatch and the [instructions](examples/first-review/AGENTS.md) each role's check: two Pi roles, only `leader` dispatches `reader` (`mode=ro`, no children). Start the leader with `node "$cli" team run first-review --cwd . --home "$PWD"`. If authorized, give it:
+The [manifest](examples/first-review/team.jsonc) defines dispatch and each role's [check instructions](examples/first-review/AGENTS.md): two Pi roles, only `leader` dispatches `reader` (`mode=ro`, no children). Start with `node "$cli" team run first-review --cwd . --home "$PWD"` and, if authorized, give it:
 
 > I authorize one reader pass on public/steps.md v1. Follow the first assignment in .agents/skills/herdr-bots/references/choosing-a-team.md. Verify the finding against v1. Write corrected instructions to steps-v2.md and check each prerequisite is available before use. Report both versions and untested assumptions.
 
 ## First assignment
 
-In a running team use the inherited `bots` command in the assigning role's `hc` terminal. Check `bots team show "$BOTS_CURRENT_TEAM"`, `BOTS_CURRENT_ROLE`, `BOTS_TEAM_SPAWN` and `BOTS_TEAM_RUN_ID`; choose a declared child role or `team:<name>` allowed by active spawn; otherwise work directly or report the blocker. Child-team cycles fail statically and at runtime; internal `.herdr-bots/` cwds are rejected. Give each assignment a scope distinct from parent and siblings; for rework keep scope and message the existing assignee.
+In a running team use the inherited `bots` command in the assigning role's `hc` terminal. Check `bots team show "$BOTS_CURRENT_TEAM"`, `BOTS_CURRENT_ROLE`, `BOTS_TEAM_SPAWN` and `BOTS_TEAM_RUN_ID`; choose a declared child role or `team:<name>` allowed by active spawn, else work directly or report the blocker. Child-team cycles fail statically and at runtime; internal `.herdr-bots/` cwds are rejected. Give each assignment a distinct scope; for rework keep scope and message the assignee.
 
 ```bash
 role=reader
@@ -39,10 +37,10 @@ bots resolve "${args[@]}"
 bots run "${args[@]}"
 ```
 
-Check role, mode, launch, trust, context, run ID and `watcher.owner`. Add `--reply-to <target>` with `--bg` when a pipeline or fan-out aggregation node should receive the report instead of `owner`; pure-delivery watchers auto-remove (`--rm`), explicit `--watch` retains the watcher for `hc read`. Run slow checks with `bots exec -- <cmd>`; the `kind=job` child sends one `[JOB]` line on exit and keeps the parent's waiting set active. An idle delegate that does not report gets one `[HARNESS_NUDGE]`, then `[STALLED]` or immediate `[CRASHED]` to its owner. Keep answer keys and other reviews outside the reader context; use an OS sandbox for enforced isolation. Save the receipt, join by `runId` and `scope`/`target`/`watcher`/`owner`, yield while waiting and [inspect delivery before retrying](teams.md#asynchronous-handoff). In the example the reader flags step 1 because code was not requested; confirm v1 is unchanged and v2 requests code first.
+Check role, mode, launch, trust, context, run ID and `watcher.owner`. Add `--reply-to <target>` with `--bg` so a pipeline or fan-out node receives the report instead of `owner`; pure-delivery watchers auto-remove (`--rm`) and `--watch` retains one for `hc read`. Run slow checks with `bots exec -- <cmd>`; the `kind=job` child sends one `[JOB]` and keeps the parent's waiting set active. An idle delegate that does not report gets `[HARNESS_NUDGE]`, then `[STALLED]` or immediate `[CRASHED]` to its owner. Keep answer keys and other reviews outside the reader context and use an OS sandbox for enforcement. Save the receipt, join by `runId` and `scope`/`target`/`watcher`/`owner`, yield while waiting and [inspect delivery](teams.md#asynchronous-handoff). In the example the reader flags step 1 because code was not requested; v1 stays unchanged and v2 requests code first.
 
 ## Briefs, replay and acceptance
 
-A checkable brief states scope/owner/role, frozen inputs, output path/sole writer, allowed actions/stop condition, acceptance check with one failing example, and reply format with scope, version, paths, checks, exit codes, limits and decisions. Contracts test valid/invalid input, isolated copies, rejected writes and frozen versions; batches compare completed+remaining IDs with one ordered recorder.
+A checkable brief states scope/owner/role, frozen inputs, output path/sole writer, allowed actions/stop condition, one failing acceptance example, and reply format with scope, version, paths, checks, exit codes, limits and decisions. Contracts test valid/invalid input, isolated copies, rejected writes and frozen versions; batches compare completed+remaining IDs with one ordered recorder.
 
-Replay the [sample log](examples/handoff/example.json) with the [checker](examples/handoff/check.mjs) (`status` lists idle workers, batches, returns; `check` also requires closure; both exit 1 on violations and leave logs unchanged). Swap `b` and `d` in events 5–8 of a copy to see a closed-but-invalid order fail. The assignee sends one scoped `[RESULT]` or `[BLOCKED]` via `bots reply --result "<summary>"` / `--blocked "<reason>"` (falling back to `labels.reply_to` then `labels.owner`); pipeline and mesh handoffs use `bots send <target> [message] [--handoff]`. The owner reruns checks, returns failures to the same assignee, accepts when complete and closes terminals with `bots close <target...> [--tree]`; verify evidence exists, was fetched at that version/scope and supports the claim.
+Replay the [sample log](examples/handoff/example.json) with the [checker](examples/handoff/check.mjs) (`status` lists idle workers, batches, returns; `check` also requires closure; both exit 1 on violations leaving logs unchanged). Swap `b` and `d` in events 5–8 of a copy to see a closed-but-invalid order fail. The assignee sends one scoped `[RESULT]` or `[BLOCKED]` via `bots reply --result "<summary>"` / `--blocked "<reason>"` (`labels.reply_to` then `labels.owner` fallback); pipeline and mesh handoffs use `bots send <target> [message] [--handoff]`. The owner reruns checks, returns failures to the assignee, accepts when complete and closes terminals with `bots close <target...> [--tree]`; verify evidence exists at that version/scope and supports the claim.

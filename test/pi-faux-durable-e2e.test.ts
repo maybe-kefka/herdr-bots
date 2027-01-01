@@ -1,5 +1,5 @@
 import { commitDelivery, settleDelivery, enqueueDelivery, listDeliveries } from "@herdr-bots/collab/queue";
-import { createTaskRecord } from "@herdr-bots/collab/tasks";
+import { createTask } from "@herdr-bots/collab/tasks";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
@@ -8,13 +8,14 @@ import { boardItemFile, boardPaths, boardTaskFile, boardTaskFilesDir } from "@he
 import { readTerminalDelivery } from "@herdr-bots/hc/delivery";
 import { atomicWriteJson } from "@herdr-bots/board/client/io";
 import { readBoardServerInfo } from "@herdr-bots/board/client/discovery";
-import { createBoardItem, readBoardItem } from "@herdr-bots/collab/asks";
+import { readBoardItem } from "@herdr-bots/collab/asks";
 import { currentTaskOwner, taskWorkers } from "@herdr-bots/protocol/tasks";
 import { validateTaskRecord } from "@herdr-bots/protocol/task-validation";
 import { readAskItem, record, records, waitForProcessExit } from "./support/board-server.ts";
 import { createIsolatedBoardFauxEnv } from "./support/pi-faux-board.ts";
+import { withBoardDatabase } from "./support/board-database.ts";
 import { writeTeam } from "./support/task-workers.ts";
-import { localFixture, writeBot } from "./support/task-handoff.ts";
+import { writeBot } from "./support/task-handoff.ts";
 import { hasHc, SKILL_ENTRY, waitFor } from "./support/pi-faux-harness.mjs";
 
 const live = { skip: hasHc ? false : "hc is absent from PATH" };
@@ -209,12 +210,29 @@ test("offline migration archives verified originals and the Owner continues the 
   const fx = await busyOwner(t);
   const { home, target } = fx;
   fx.stop();
-  const source = localFixture(t);
-  const old = createTaskRecord({
-    home: source.home, title: "Imported", source: "cli", workspace: home, cwd: home,
+  const now = new Date().toISOString();
+  const old = createTask({
+    title: "Imported", source: "cli", workspace: home, cwd: home,
     owner: { workspace: home, session: "resident", name: "supervisor", terminalId: target },
   });
-  const item = { ...createBoardItem({ home: source.home, title: "Legacy choice", replyTo: target }), home };
+  // Legacy JSON items predate assetScope; migration derives the workspace scope from home.
+  const item = {
+    id: "q-legacy-choice",
+    home,
+    title: "Legacy choice",
+    summary: "",
+    scope: null,
+    replyTo: target,
+    bot: null,
+    team: null,
+    role: null,
+    runId: null,
+    status: "open",
+    fields: [],
+    files: [],
+    createdAt: now,
+    delivery: { status: "pending", target, attempts: 0 },
+  };
   const { dir, itemsDir, database } = boardPaths(home);
   const file = boardTaskFile(home, old.id);
   const ask = boardItemFile(home, item.id);
@@ -226,13 +244,25 @@ test("offline migration archives verified originals and the Owner continues the 
   mkdirSync(dirname(attachment), { recursive: true });
   writeFileSync(attachment, "original bytes");
   writeFileSync(broken, "{");
+  const fileBytes = readFileSync(file);
+  const askBytes = readFileSync(ask);
   const migrate = (...args: string[]) => record(JSON.parse(fx.cli(["migrate", ...args, "--json"]).stdout));
   const preview = migrate("--dry-run");
+  assert.equal(preview.from, 3);
+  assert.equal(preview.to, 3);
+  assert.equal(preview.dryRun, true);
   assert.equal(record(preview.counts).tasks, 1);
-  assert.equal(record(preview.counts).items, 1);
-  assert.ok(existsSync(file) && existsSync(ask));
+  assert.equal(record(preview.counts).items, 0);
+  assert.equal(record(preview.estimatedChanges).tasks, 1);
+  assert.equal(record(preview.estimatedChanges).asks, 1);
+  assert.equal(record(record(preview.scopeCounts).workspace).asks, 1);
+  assert.deepEqual(preview.conflicts, []);
+  assert.ok(Array.isArray(preview.skipped) && preview.skipped.includes("items/broken.json"));
+  assert.deepEqual(readFileSync(file), fileBytes);
+  assert.deepEqual(readFileSync(ask), askBytes);
   const report = migrate();
   assert.equal(report.imported, 2);
+  assert.deepEqual(report.conflicts, []);
   assert.ok(existsSync(database));
   assert.match(JSON.stringify(report.warnings), /broken.json/);
   const backup = report.backupDir;
@@ -242,9 +272,20 @@ test("offline migration archives verified originals and the Owner continues the 
     assert.ok(existsSync(join(backup, relative(dir, path))));
   }
   assert.equal(migrate().imported, 0);
+  let targetWorkspaceId: unknown;
+  withBoardDatabase(home, db => {
+    targetWorkspaceId = (db.prepare("SELECT host_id FROM registry").get() as { host_id?: unknown } | undefined)?.host_id;
+  });
+  assert.ok(typeof targetWorkspaceId === "string" && targetWorkspaceId.length > 0);
   fx.start();
   assert.deepEqual(await fx.readTask(old.id), old);
-  assert.deepEqual(readBoardItem(home, item.id), item);
+  const migratedItem = readBoardItem(home, item.id);
+  assert.deepEqual(migratedItem, {
+    ...item,
+    assetScope: { kind: "workspace", workspaceId: targetWorkspaceId },
+  });
+  assert.equal(migratedItem.assetScope.kind, "workspace");
+  assert.equal(migratedItem.assetScope.kind === "workspace" ? migratedItem.assetScope.workspaceId : null, targetWorkspaceId);
   assert.equal(fx.owner("task", "use", old.id).state, "active");
   fx.cli(["task", "followup", old.id, "--message", "After migration", "--json"]);
   fx.release();

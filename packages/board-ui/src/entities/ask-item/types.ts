@@ -1,3 +1,5 @@
+import type { AssetScope } from "@herdr-bots/protocol/asset-scope";
+
 export type BoardFieldType = "text" | "textarea" | "select" | "multiselect" | "boolean";
 
 export interface BoardField {
@@ -24,6 +26,7 @@ export interface BoardItem {
   title: string;
   summary: string;
   scope: string | null;
+  assetScope: AssetScope;
   replyTo: string | null;
   taskId?: string;
   bot: string | null;

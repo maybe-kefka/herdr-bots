@@ -78,6 +78,7 @@ export class BoardTuiApp extends BoardTuiAppBase {
     }
   }
   private renderHeader(width: number): string[] {
+    if (this.protocolError) return [red(fitText(`协议不兼容: ${this.protocolError}`, width)), ""];
     const connection = this.connection === "live" ? green("SSE 实时")
       : this.connection === "offline" ? gray("离线模式") : yellow("SSE 重连");
     const session = formatSessionSummary(this.lifecycle);
@@ -105,6 +106,10 @@ export class BoardTuiApp extends BoardTuiAppBase {
     const errors = this.errors.get(key) ?? {};
     const lines: string[] = [bold(fitText(item.title, width))];
     const meta = [`#${item.id}`, item.home === this.home ? baseName(item.home) : item.home, `${itemStatusLabel(item)}/${deliveryStatusOf(item)}`];
+    const assetScope = item.assetScope.kind === "task"
+      ? `task=${item.assetScope.taskId}`
+      : `workspace=${item.assetScope.workspaceId}`;
+    meta.push(assetScope);
     if (item.scope) meta.push(`scope=${item.scope}`);
     if (item.replyTo) meta.push(`reply=${item.replyTo}`);
     lines.push(dim(fitText(meta.join(" · "), width)));

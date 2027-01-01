@@ -1,7 +1,7 @@
 // 看板生命周期通用选项解析与健康快照辅助。
 import { isRecord } from "@herdr-bots/protocol";
-import { postBoardJsonSync } from "../client/discovery.js";
-import { boardWebEnabled } from "../client/health.js";
+import { postBoardJson, postBoardJsonSync } from "../client/discovery.js";
+import { assertBoardProtocol, boardWebEnabled } from "../client/health.js";
 import type { BoardDiscoveryOptions } from "../client/discovery.js";
 import type { BoardServerInfo } from "../client/types.js";
 import { readBoardOrigin } from "../config/board-address.js";
@@ -60,9 +60,29 @@ export function lifecycleFromHealth(data: unknown): { webEnabled?: boolean; acti
   };
 }
 
+export function assertBoardHealthSync(info: BoardServerInfo): void {
+  const response = postBoardJsonSync(info, "GET", "/api/health");
+  if (!response.ok || !isRecord(response.data)) {
+    const detail = response.error || `HTTP ${response.status}`;
+    throw new Error(`Board health check failed (${detail}). Restart the Board and retry.`);
+  }
+  assertBoardProtocol(response.data);
+}
+
+export async function assertBoardHealth(info: BoardServerInfo): Promise<void> {
+  const response = await postBoardJson(info, "GET", "/api/health");
+  if (!response.ok || !isRecord(response.data)) {
+    const detail = response.error || `HTTP ${response.status}`;
+    throw new Error(`Board health check failed (${detail}). Restart the Board and retry.`);
+  }
+  assertBoardProtocol(response.data);
+}
+
 export function lifecycleSnapshotSync(info: BoardServerInfo): { webEnabled?: boolean; activeSessions: number; staleBuild?: boolean } {
   const response = postBoardJsonSync(info, "GET", "/api/health");
-  return response.ok ? lifecycleFromHealth(response.data) : { activeSessions: 0 };
+  if (!response.ok) return { activeSessions: 0 };
+  assertBoardProtocol(response.data);
+  return lifecycleFromHealth(response.data);
 }
 
 export { resolveBoardTarget } from "../client/board-client.js";

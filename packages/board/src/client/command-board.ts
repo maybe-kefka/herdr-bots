@@ -3,10 +3,11 @@ import { isRecord } from "@herdr-bots/protocol/types";
 import { isTaskId, type TaskActorResolution } from "@herdr-bots/protocol/tasks";
 import type { BoardBridge } from "./board-client.js";
 import type { BoardServerInfo } from "./types.js";
+import { assertBoardProtocol } from "./health.js";
 
 type CommandRequest = { path: string; label: string } & (
   | { method: "GET"; body?: never }
-  | { method: "POST"; body: Record<string, unknown> }
+  | { method: "POST" | "DELETE"; body: Record<string, unknown> }
 );
 
 
@@ -72,10 +73,22 @@ export async function discoverCommandBoard(options: {
   return { enabled, info };
 }
 
+export async function assertBoardConnection(bridge: BoardBridge, info: BoardServerInfo): Promise<void> {
+  const health = await bridge.request(info, "GET", "/api/health");
+  if (!health.ok || !isRecord(health.data)) {
+    const detail = health.error || `HTTP ${health.status}`;
+    throw new Error(`Board health check failed (${detail}). Restart the Board and retry.`);
+  }
+  assertBoardProtocol(health.data);
+}
+
 export async function connectCommandBoard(options: Parameters<typeof discoverCommandBoard>[0]) {
   const board = await discoverCommandBoard(options);
-  if (board.info && !await options.bridge.register(board.info, options.home)) {
-    throw new Error("Board workspace registration failed. Verify the connection and credentials.");
+  if (board.info) {
+    await assertBoardConnection(options.bridge, board.info);
+    if (!await options.bridge.register(board.info, options.home)) {
+      throw new Error("Board workspace registration failed. Verify the connection and credentials.");
+    }
   }
   return board;
 }

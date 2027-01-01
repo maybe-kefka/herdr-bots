@@ -11,12 +11,27 @@ export class TaskStoreError extends Error {
   }
 }
 
+export interface ArtifactReferences {
+  readonly tasks: number;
+  readonly asks: number;
+  readonly total: number;
+}
+
 export class ArtifactError extends Error {
   statusCode: number;
-  constructor(message: string, statusCode = 400) {
+  readonly code: string | undefined;
+  readonly details: Record<string, unknown> | undefined;
+  readonly references: ArtifactReferences | undefined;
+  constructor(
+    message: string, statusCode = 400, code?: string,
+    details?: Record<string, unknown>, references?: ArtifactReferences,
+  ) {
     super(message);
     this.name = "ArtifactError";
     this.statusCode = statusCode;
+    this.code = code;
+    this.details = details;
+    this.references = references;
   }
 }
 

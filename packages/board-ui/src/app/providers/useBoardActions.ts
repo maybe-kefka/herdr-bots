@@ -1,5 +1,6 @@
 import type { BoardItem } from "../../entities/ask-item/types.js";
 import type { TaskRecord } from "../../entities/task/types.js";
+import { artifactKey, artifactReferenceConflict, artifactReferenceConflictMessage } from "../../entities/artifact/model.js";
 import type { ArtifactView } from "../../entities/artifact/types.js";
 import { itemKey } from "../../entities/ask-item/model.js";
 import { validateAskAnswers } from "../../features/ask-form/model.js";
@@ -78,9 +79,14 @@ export function useBoardActions({
     try {
       await requestRemoveArtifact(artifact.home, artifact.id);
       await refreshArtifacts();
-      setSelectedArtifactKey(current => current === `${artifact.home}|${artifact.id}` ? null : current);
+      setSelectedArtifactKey(current => current === artifactKey(artifact) ? null : current);
       showToast(`已移除制品登记（源文件保留）: ${artifact.title}`);
     } catch (error) {
+      const conflict = artifactReferenceConflict(error);
+      if (conflict) {
+        showToast(artifactReferenceConflictMessage(conflict), "error");
+        return;
+      }
       reportApiError(error);
     }
   };

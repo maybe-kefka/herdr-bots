@@ -3,7 +3,7 @@ import { BTN_BASE, BTN_DEFAULT, BTN_GHOST, BTN_SM, CHIP_BASE, EMPTY_STATE, SPLIT
 import { Icon } from "../../shared/ui/Icon.js";
 import { baseName } from "../../shared/lib/path.js";
 import { relativeTime } from "../../shared/lib/text.js";
-import { artifactKey, artifactKindLabel, artifactScopes, filterArtifacts } from "../../entities/artifact/model.js";
+import { artifactAssetScopeLabel, artifactKey, artifactKindLabel, artifactScopes, filterArtifacts } from "../../entities/artifact/model.js";
 import type { ArtifactView } from "../../entities/artifact/types.js";
 import { ArtifactPreview } from "../../features/artifact-preview/ArtifactPreview.js";
 
@@ -84,6 +84,7 @@ export function ArtifactsWorkspace({
               <div
                 key={key}
                 data-artifact-key={key}
+                data-artifact-id={artifact.id}
                 class={`flex items-start gap-1 border-b border-hairline transition-colors duration-[120ms] ease-out ${active ? "bg-hover shadow-[inset_2.5px_0_0_var(--color-ink-secondary)]" : "bg-transparent hover:bg-hover"}`}
               >
                 <button
@@ -97,7 +98,15 @@ export function ArtifactsWorkspace({
                   </div>
                   <div class="mt-1.5 flex flex-wrap items-center gap-1.5">
                     <span class={`${CHIP_BASE} font-mono text-[10.5px]`}>{artifactKindLabel(artifact.kind)}</span>
-                    {artifact.scope ? <span class={`${CHIP_BASE} text-[10.5px]`}>{artifact.scope}</span> : null}
+                    <span
+                      class={`${CHIP_BASE} font-mono text-[10.5px]`}
+                      data-artifact-asset-scope={artifactAssetScopeLabel(artifact)}
+                      data-artifact-scope-kind={artifact.assetScope.kind}
+                    >
+                      {artifactAssetScopeLabel(artifact)}
+                    </span>
+                    {artifact.scope ? <span class={`${CHIP_BASE} text-[10.5px]`} data-artifact-scope-label={artifact.scope}>{artifact.scope}</span> : null}
+                    {artifact.name ? <span class={`${CHIP_BASE} font-mono text-[10.5px]`} data-artifact-name={artifact.name}>name: {artifact.name}</span> : null}
                     {!artifact.exists ? <span class={`${CHIP_BASE} text-[10.5px] text-muted`}>源缺失</span> : null}
                   </div>
                   <div class="mt-1.5 flex min-w-0 items-center justify-between gap-2 text-[11.5px] text-muted">

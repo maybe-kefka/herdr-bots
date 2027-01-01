@@ -399,6 +399,7 @@ export function validateTaskRecord(raw: unknown): TaskRecord {
     throw new TaskValidationError("task.source: expected cli or board");
   }
   const doneAt = optionalText(raw, "doneAt");
+  const revision = raw.revision === undefined ? 1 : positiveInteger(raw, "revision", label);
   return {
     id,
     title: requireString(raw, "title", label),
@@ -409,6 +410,7 @@ export function validateTaskRecord(raw: unknown): TaskRecord {
     cwd: requireString(raw, "cwd", label),
     status,
     ownerEpoch,
+    revision,
     roles,
     timeline,
     files: stringArray(raw, "files", label),

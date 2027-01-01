@@ -77,7 +77,7 @@ export function createTask(input: CreateTaskInput): TaskRecord {
   const record: TaskRecord = {
     id, title, prompt, summary, scope,
     workspace: input.workspace, cwd: input.cwd, status: "working",
-    ownerEpoch: 1, roles: [ownerRole], timeline: [createdEvent, assignedEvent],
+    ownerEpoch: 1, revision: 1, roles: [ownerRole], timeline: [createdEvent, assignedEvent],
     files: [...(input.files ?? [])], artifacts: [...(input.artifacts ?? [])],
     subtasks: [], parentTaskId: input.parentTaskId ?? null, source: input.source,
     createdAt: now, updatedAt: now,

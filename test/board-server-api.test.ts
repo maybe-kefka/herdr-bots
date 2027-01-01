@@ -19,8 +19,8 @@ test("health is minimal, browser auth exchanges token for an HttpOnly cookie, an
   const health = await fetch(`${info.url}/api/health`).then(response => response.json());
   assert.deepEqual(Object.keys(health).sort(), ["activeSessions", "activeWork", "capabilities", "home", "lifecycle", "ok", "pid", "port", "protocolMajor", "sessions", "staleBuild"]);
   assert.equal(health.ok, true);
-  assert.equal(health.protocolMajor, 1);
-  assert.deepEqual(health.capabilities, ["rest", "sse", "web"]);
+  assert.equal(health.protocolMajor, 2);
+  assert.deepEqual(health.capabilities, ["rest", "sse", "web", "scoped-assets"]);
   assert.equal(health.staleBuild, false);
   assert.deepEqual(health.sessions, []);
   assert.deepEqual(health.lifecycle, {
@@ -315,7 +315,7 @@ test("stop removes server.json and shutdown route closes the instance", async t 
 test("stop keeps server.json and reports running when the board process refuses to exit", async t => {
   const { home } = fixture(t);
   const token = "hung-token";
-  const fakeHealth = { ok: true, pid: process.pid, home, port: 0 };
+  const fakeHealth = { ok: true, pid: process.pid, home, port: 0, protocolMajor: 2, capabilities: ["rest", "sse", "scoped-assets"] };
   const http = createServer((req, res) => {
     if (req.url === "/api/health") {
       res.writeHead(200, { "Content-Type": "application/json" });

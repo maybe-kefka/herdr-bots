@@ -96,7 +96,7 @@ test("a resident Owner dispatches a read-only Bot and a Team through the install
   assert.match(rules, /board reply --result/);
   assert.doesNotMatch(rules, /bots reply|board task run/);
   assert.ok(worker.terminal.argv.includes(preview.sessionRulesPath));
-  const artifact = worker.board("artifact", "add", "https://example.test/report");
+  const artifact = owner.board("artifact", "add", "https://example.test/report");
   const ask = worker.board("ask", "--title", "Review", "--field", "note:text:Note", "--artifact", artifact.id);
   assert.equal(ask.taskId, task.id);
   assert.deepEqual(ask.artifacts, [artifact.id]);

@@ -8,6 +8,7 @@ import { isRecord } from "@herdr-bots/protocol/types";
 import { boardPaths, boardTaskFile, contextKey, contextPath } from "../paths.js";
 import { readJsonFile } from "../io.js";
 import { selectRecord } from "./records.js";
+import { selectTaskRaw } from "./task-rows.js";
 
 export interface PreviewReader {
   task(id: string): unknown;
@@ -16,11 +17,12 @@ export interface PreviewReader {
 
 export class TaskPreviewBusyError extends Error {}
 
-function previewVersion(database: string) {
-  function stamp(file: string) {
-    const stat = statSync(file, { bigint: true, throwIfNoEntry: false });
-    return stat && { ino: stat.ino, size: stat.size, mtime: stat.mtimeNs };
-  }
+function stamp(file: string) {
+  const stat = statSync(file, { bigint: true, throwIfNoEntry: false });
+  return stat && { ino: stat.ino, size: stat.size, mtime: stat.mtimeNs };
+}
+
+function databaseStamp(database: string) {
   const main = stamp(database);
   const wal = stamp(database + "-wal");
   if (!wal?.size) return { main, wal };
@@ -32,46 +34,64 @@ function previewVersion(database: string) {
   return { main, wal, header };
 }
 
+// Copy the main database and any WAL into a private directory so the copy can be
+// opened without touching the source directory or missing outstanding WAL frames.
+function copyDatabaseSnapshot(database: string, tempDir: string): string {
+  const source = join(tempDir, "board.db");
+  copyFileSync(database, source, constants.COPYFILE_FICLONE);
+  const wal = database + "-wal";
+  if (existsSync(wal) && (stamp(wal)?.size ?? 0) > 0) {
+    copyFileSync(wal, source + "-wal", constants.COPYFILE_FICLONE);
+  }
+  return source;
+}
+
+export function withStableSnapshotFile<T>(
+  database: string, writableCopy: boolean, inspect: (source: string, readonly: boolean) => T,
+): T {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    let before: ReturnType<typeof databaseStamp> | undefined;
+    try {
+      before = databaseStamp(database);
+      const value = inspectSnapshot(database, Boolean(before.wal?.size), writableCopy, inspect);
+      if (isDeepStrictEqual(before, databaseStamp(database))) return value;
+    } catch (error) {
+      // A last connection can remove the WAL, or a reset can leave a torn private copy.
+      if (isRecord(error) && error.code === "ENOENT") continue;
+      if (!before || isDeepStrictEqual(before, databaseStamp(database))) throw error;
+    }
+  }
+  throw new TaskPreviewBusyError("Board storage changed during launch preview. Retry the launch.");
+}
+
+function inspectSnapshot<T>(
+  database: string, hasWal: boolean, writableCopy: boolean, inspect: (source: string, readonly: boolean) => T,
+): T {
+  // immutable avoids creating sidecars but ignores outstanding WAL frames. Even
+  // readOnly readers update shared read marks, so recover a live WAL in private.
+  const temp = hasWal || writableCopy ? mkdtempSync(join(tmpdir(), "board-preview-")) : null;
+  try {
+    const readonly = !temp;
+    const source = temp ? copyDatabaseSnapshot(database, temp) : pathToFileURL(database).href + "?immutable=1";
+    return inspect(source, readonly);
+  } finally {
+    if (temp) rmSync(temp, { recursive: true, force: true });
+  }
+}
+
 export function withTaskPreview<T>(home: string, inspect: (read: PreviewReader) => T): T {
   const { database } = boardPaths(home);
   if (!existsSync(database)) return inspect({
     task: id => readJsonFile(boardTaskFile(home, id)),
     context: terminalId => readJsonFile(contextPath(home, terminalId)),
   });
-  for (let attempt = 0; attempt < 3; attempt++) {
-    let before: ReturnType<typeof previewVersion> | undefined;
-    try {
-      before = previewVersion(database);
-      const value = inspectSnapshot(database, Boolean(before.wal?.size), inspect);
-      if (isDeepStrictEqual(before, previewVersion(database))) return value;
-    } catch (error) {
-      // A last connection can remove the WAL, or a reset can leave a torn private copy.
-      if (isRecord(error) && error.code === "ENOENT") continue;
-      if (!before || isDeepStrictEqual(before, previewVersion(database))) throw error;
-    }
-  }
-  throw new TaskPreviewBusyError("Board storage changed during launch preview. Retry the launch.");
-}
-
-function inspectSnapshot<T>(database: string, hasWal: boolean, inspect: (read: PreviewReader) => T): T {
-  // immutable avoids creating sidecars but ignores outstanding WAL frames. Even
-  // readOnly readers update shared read marks, so recover a live WAL in private.
-  const wal = database + "-wal";
-  const temp = hasWal ? mkdtempSync(join(tmpdir(), "board-preview-")) : null;
-  try {
-    const source = temp ? join(temp, "board.db") : pathToFileURL(database).href + "?immutable=1";
-    if (temp) {
-      copyFileSync(database, source, constants.COPYFILE_FICLONE);
-      copyFileSync(wal, source + "-wal", constants.COPYFILE_FICLONE);
-    }
+  return withStableSnapshotFile(database, false, source => {
     const db = new DatabaseSync(source, { readOnly: true });
     try {
       return inspect({
-        task: id => selectRecord(db, "tasks", id),
+        task: id => selectTaskRaw(db, id),
         context: terminalId => selectRecord(db, "active_task_contexts", contextKey(terminalId)),
       });
     } finally { db.close(); }
-  } finally {
-    if (temp) rmSync(temp, { recursive: true, force: true });
-  }
+  });
 }

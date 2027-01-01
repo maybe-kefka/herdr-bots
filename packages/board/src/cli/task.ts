@@ -25,6 +25,7 @@ import { registerLaunchCommand } from "./launch.js";
 import { taskActorInputFromEnv } from "../workspace/agent-env.js";
 import { addWorkspaceOption, workspaceHomeOpts } from "./workspace.js";
 import { resolveBotsPaths } from "@herdr-bots/bots/workspace";
+import { validateTaskArtifacts } from "@herdr-bots/collab/scoped";
 import { parseBotRef } from "../config/local-config.js";
 
 function callerBot() {
@@ -74,6 +75,10 @@ function requireLocalActor(home: string, taskId: string): TaskActor {
   return taskActorFromEnv(readTask(home, taskId), taskActorInputFromEnv(process.env));
 }
 
+function stringListOption(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : [];
+}
+
 function printTaskSummary(task: TaskRecord): void {
   const owner = task.roles.find((role): role is TaskOwnerRole => role.role === "owner" && role.active);
   console.log(`${task.id}  ${task.status}/e${task.ownerEpoch}  ${owner?.name ?? "-"}  ${task.title}`);
@@ -85,6 +90,7 @@ function printTask(task: TaskRecord, home: string): void {
   console.log(`title:      ${task.title}`);
   console.log(`status:     ${task.status}`);
   console.log(`owner:      ${owner ? `${owner.workspace} / ${owner.name} (epoch ${owner.epoch}, terminal ${owner.terminalId ?? "-"})` : "-"}`);
+  console.log(`revision:   ${task.revision}`);
   console.log(`workspace:  ${task.workspace}`);
   console.log(`cwd:        ${task.cwd}`);
   console.log(`taskDir:    ${boardTaskDir(home, task.id)}`);
@@ -271,6 +277,8 @@ export function registerTaskCommands(program: Command, bridge: BoardBridge = boa
     .option("--parent-task-id <id>", "Parent task when splitting a cross-workspace subtask")
     .option("--file <path>", "Reference file for the task directory (repeatable)",
       (value: string, list: string[]) => [...list, value], [] as string[])
+    .option("--artifact <id>", "Link a visible workspace artifact when creating the task (repeatable)",
+      (value: string, list: string[]) => [...list, value], [] as string[])
     .option("--json", "Output JSON", false))
     .action(async (opts: Record<string, unknown>) => {
       const title = typeof opts.title === "string" ? opts.title.trim() : "";
@@ -278,25 +286,18 @@ export function registerTaskCommands(program: Command, bridge: BoardBridge = boa
       const handler = typeof opts.handler === "string" ? opts.handler.trim() : "";
       if (!handler) throw new Error("Missing --handler.");
       const prompt = typeof opts.prompt === "string" ? opts.prompt : (typeof opts.task === "string" ? opts.task : "");
-      const handlerWorkspace = typeof opts.workspace === "string"
-        ? resolve(process.cwd(), opts.workspace)
-        : undefined;
+      const handlerWorkspace = typeof opts.workspace === "string" ? resolve(process.cwd(), opts.workspace) : undefined;
       const cwd = resolvePathOption(opts.cwd);
       const selection = handlerSelection(opts);
-      const files = ((opts.file as string[] | undefined) ?? []).map(file => resolve(process.cwd(), file));
+      const files = stringListOption(opts.file).map(file => resolve(process.cwd(), file));
+      const artifacts = stringListOption(opts.artifact);
       const { home, info, enabled } = await findBoard(opts);
       const input = {
-        title,
-        prompt,
-        summary: typeof opts.summary === "string" ? opts.summary : "",
-        scope: typeof opts.scope === "string" ? opts.scope : null,
-        handler,
-        handlerWorkspace: handlerWorkspace ?? null,
-        ...selection,
-        originWorkspace: home,
-        cwd: cwd ?? null,
-        parentTaskId: typeof opts.parentTaskId === "string" ? opts.parentTaskId : null,
-        files,
+        title, prompt, summary: typeof opts.summary === "string" ? opts.summary : "",
+        scope: typeof opts.scope === "string" ? opts.scope : null, handler,
+        handlerWorkspace: handlerWorkspace ?? null, ...selection, originWorkspace: home,
+        cwd: cwd ?? null, parentTaskId: typeof opts.parentTaskId === "string" ? opts.parentTaskId : null,
+        files, artifacts,
       };
       const created = info
         ? await requestTask(info, {
@@ -309,9 +310,13 @@ export function registerTaskCommands(program: Command, bridge: BoardBridge = boa
             ...(input.cwd ? { cwd: input.cwd } : {}),
             ...(input.parentTaskId ? { parentTaskId: input.parentTaskId } : {}),
             ...(input.files.length ? { files: input.files } : {}),
+            ...(input.artifacts.length ? { artifacts: input.artifacts } : {}),
           },
         })
-        : await createTaskEntry(localContext(home, enabled), input);
+        : await createTaskEntry(localContext(home, enabled), {
+          ...input,
+          artifacts: validateTaskArtifacts(home, home, input.artifacts),
+        });
       if (opts.json) {
         console.log(JSON.stringify(created, null, 2));
         return;

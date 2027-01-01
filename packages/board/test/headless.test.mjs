@@ -60,8 +60,8 @@ for (const apiOnly of [false, true]) {
   test(`${apiOnly ? "explicit API mode" : "missing Web directory"} serves REST and SSE without a Web login`, async t => {
     const { home, url, token } = await serve(t, { apiOnly, withAssets: apiOnly });
     const health = await (await fetch(`${url}/api/health`)).json();
-    assert.equal(health.protocolMajor, 1);
-    assert.deepEqual(health.capabilities, ["rest", "sse"]);
+    assert.equal(health.protocolMajor, 2);
+    assert.deepEqual(health.capabilities, ["rest", "sse", "scoped-assets"]);
     const headers = { Authorization: `Bearer ${token}` };
     for (const path of ["/", `/?token=${token}`, "/index.html", "/app.js", "/styles.css"]) {
       const response = await fetch(url + path, { headers, redirect: "manual" });
@@ -153,7 +153,7 @@ test("board start --bg forwards API mode and origin, reuses the service and stop
     const headers = { Origin: origin, Authorization: `Bearer ${info.token}` };
     const health = await fetch(report.url + "/api/health", { headers });
     assert.equal(health.headers.get("access-control-allow-origin"), origin);
-    assert.deepEqual((await health.json()).capabilities, ["rest", "sse"]);
+    assert.deepEqual((await health.json()).capabilities, ["rest", "sse", "scoped-assets"]);
     for (const flag of ["--internal-auto", "--internal-idle-grace-ms=10", "--internal-link"]) {
       assert.throws(() => run("status", flag), /unknown option/);
     }
@@ -187,7 +187,7 @@ test("releasing the last session leaves an explicit service with no automatic sh
 test("same-origin Web login and startup asset snapshot stay separate from external Bearer access", async t => {
   const { url, home, token } = await serve(t, { withAssets: true, allowOrigin: origin, buildCheckTtlMs: 0 });
   const health = await (await fetch(url + "/api/health")).json();
-  assert.deepEqual(health.capabilities, ["rest", "sse", "web"]);
+  assert.deepEqual(health.capabilities, ["rest", "sse", "web", "scoped-assets"]);
   const login = await fetch(url + "/?token=" + token, { redirect: "manual" });
   assert.equal(login.status, 302);
   const Cookie = login.headers.get("set-cookie").split(";")[0];

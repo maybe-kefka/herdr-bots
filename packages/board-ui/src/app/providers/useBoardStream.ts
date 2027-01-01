@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { boardEvents, supportsBoardEvents } from "../../shared/api/client.js";
+import { boardHealthIssue, boardProtocolIssue } from "../../shared/api/protocol.js";
 import {
-  fetchArtifactsSnapshot, fetchItemsSnapshot, fetchTasks, fetchTerminalsSnapshot, fetchWorkspaces,
+  fetchArtifactsSnapshot, fetchBoardHealth, fetchItemsSnapshot, fetchTasks, fetchTerminalsSnapshot, fetchWorkspaces,
   type BoardLifecyclePayload, type BoardWorkspaceEntry, type BoardWorkspacesPayload,
 } from "../../shared/api/endpoints.js";
 import { DEFAULT_LIFECYCLE, mergeLifecycle, type BoardLifecycle } from "../../shared/lib/lifecycle.js";
@@ -20,6 +21,14 @@ import {
   isBoardFsEvent, publishFsConnection, publishFsDisconnect, publishFsEvent,
 } from "../../shared/lib/fs-stream.js";
 
+async function checkBoardProtocol(): Promise<string | null> {
+  try {
+    return boardProtocolIssue(await fetchBoardHealth());
+  } catch (error) {
+    return boardHealthIssue(error);
+  }
+}
+
 export function useBoardStream({ onError, onReset }: { onError: (error: unknown) => void; onReset?: () => void }) {
   const [hostHome, setHostHome] = useState<string | null>(null);
   const [workspaces, setWorkspaces] = useState<string[]>([]);
@@ -34,6 +43,8 @@ export function useBoardStream({ onError, onReset }: { onError: (error: unknown)
   const [tasks, setTasks] = useState<TaskRecord[]>([]);
   const [sseConnected, setSseConnected] = useState(false);
   const [lifecycle, setLifecycle] = useState<BoardLifecycle>(DEFAULT_LIFECYCLE);
+  const [protocolReady, setProtocolReady] = useState(false);
+  const [protocolError, setProtocolError] = useState<string | null>(null);
   const itemsRef = useRef<BoardItem[]>([]);
   const terminalsRef = useRef<TerminalView[]>([]);
   const terminalsAvailableRef = useRef(true);
@@ -53,13 +64,11 @@ export function useBoardStream({ onError, onReset }: { onError: (error: unknown)
   terminalsAvailableRef.current = terminalsAvailable;
   artifactsRef.current = artifacts;
   tasksRef.current = tasks;
-
   const nextStamp = () => {
     const next = Math.max(Date.now(), stampRef.current + 1);
     stampRef.current = next;
     return next;
   };
-
   const applyLifecycle = (data: unknown) => {
     setLifecycle(prev => mergeLifecycle(prev, data));
   };
@@ -223,113 +232,148 @@ export function useBoardStream({ onError, onReset }: { onError: (error: unknown)
 
   useEffect(() => {
     let disposed = false;
-    const loadInitial = async () => {
-      const requestedAt = nextStamp();
-      try {
-        const [ws, itemData, termData, artifactData, taskData] = await Promise.all([
-          fetchWorkspaces(),
-          fetchItemsSnapshot<BoardItem>(),
-          fetchTerminalsSnapshot<TerminalView>("all"),
-          fetchArtifactsSnapshot<ArtifactView>(),
-          fetchTasks(),
-        ]);
-        if (disposed) return;
-        applyWorkspaces(ws);
-        applyItems(itemData, requestedAt);
-        applyTerminals(termData, requestedAt);
-        applyArtifacts(artifactData, requestedAt);
-        applyTasks(taskData, requestedAt);
-      } catch (error) {
-        onErrorRef.current(error);
+    let connection: ReturnType<typeof boardEvents> | null = null;
+    let pollTimer: ReturnType<typeof setInterval> | null = null;
+    const failProtocol = (message: string) => {
+      if (disposed) return;
+      connection?.close();
+      connection = null;
+      if (pollTimer) {
+        clearInterval(pollTimer);
+        pollTimer = null;
       }
-    };
-    void loadInitial();
-
-    const poll = () => {
-      const itemsRequestedAt = nextStamp();
-      void fetchItemsSnapshot<BoardItem>().then(data => applyItems(data, itemsRequestedAt)).catch(() => undefined);
-      void refreshTerminals();
-      const artifactsRequestedAt = nextStamp();
-      void fetchArtifactsSnapshot<ArtifactView>().then(data => applyArtifacts(data, artifactsRequestedAt)).catch(() => undefined);
-      const tasksRequestedAt = nextStamp();
-      void fetchTasks().then(data => applyTasks(data, tasksRequestedAt)).catch(() => undefined);
-    };
-
-    if (!supportsBoardEvents()) {
       setSseConnected(false);
-      const timer = setInterval(poll, 5000);
-      return () => { disposed = true; clearInterval(timer); };
-    }
-    const source = boardEvents("/api/events");
-    source.onopen = () => setSseConnected(true);
-    source.onerror = () => {
-      setSseConnected(false);
+      setProtocolReady(false);
+      setProtocolError(message);
       publishFsDisconnect();
     };
-    source.addEventListener("ready", event => {
-      const data = parseSseData<Record<string, unknown> & BoardLifecyclePayload>(event);
-      if (!data) return;
-      const requestedAt = nextStamp();
-      applyWorkspaces(data as { hostHome?: string; workspaces?: string[] });
-      applyLifecycle(data);
-      applyArtifacts(data as { hostHome?: string; workspaces?: string[]; artifacts?: ArtifactView[] }, requestedAt);
-      if (typeof data.clientId === "string" && data.clientId) {
-        publishFsConnection(data.clientId, typeof data.fsSeq === "number" ? data.fsSeq : 0);
+    const start = async () => {
+      const issue = await checkBoardProtocol();
+      if (disposed) return;
+      if (issue) {
+        failProtocol(issue);
+        return;
       }
-    });
-    source.addEventListener("fs", event => {
-      const data = parseSseData<unknown>(event);
-      if (isBoardFsEvent(data)) publishFsEvent(data);
-    });
-    source.addEventListener("lifecycle", event => {
-      const data = parseSseData(event);
-      if (data) applyLifecycle(data);
-    });
-    source.addEventListener("workspaces", event => {
-      const data = parseSseData(event);
-      if (data) applyWorkspaces(data);
-    });
-    const handleItemsEvent = (event: Event) => {
-      const data = parseSseData<{ hostHome?: string; workspaces?: string[]; items?: BoardItem[]; lifecycle?: unknown; reason?: unknown }>(event);
-      if (!data) return;
-      const reason = parseSseReason(data.reason);
-      if (reason === "reset") onResetRef.current?.();
-      applyItems(data, nextStamp());
+      setProtocolReady(true);
+      const loadInitial = async () => {
+        const requestedAt = nextStamp();
+        try {
+          const [ws, itemData, termData, artifactData, taskData] = await Promise.all([
+            fetchWorkspaces(),
+            fetchItemsSnapshot<BoardItem>(),
+            fetchTerminalsSnapshot<TerminalView>("all"),
+            fetchArtifactsSnapshot<ArtifactView>(),
+            fetchTasks(),
+          ]);
+          if (disposed) return;
+          applyWorkspaces(ws);
+          applyItems(itemData, requestedAt);
+          applyTerminals(termData, requestedAt);
+          applyArtifacts(artifactData, requestedAt);
+          applyTasks(taskData, requestedAt);
+        } catch (error) {
+          onErrorRef.current(error);
+        }
+      };
+      void loadInitial();
+
+      const poll = () => {
+        const itemsRequestedAt = nextStamp();
+        void fetchItemsSnapshot<BoardItem>().then(data => applyItems(data, itemsRequestedAt)).catch(() => undefined);
+        void refreshTerminals();
+        const artifactsRequestedAt = nextStamp();
+        void fetchArtifactsSnapshot<ArtifactView>().then(data => applyArtifacts(data, artifactsRequestedAt)).catch(() => undefined);
+        const tasksRequestedAt = nextStamp();
+        void fetchTasks().then(data => applyTasks(data, tasksRequestedAt)).catch(() => undefined);
+      };
+
+      if (!supportsBoardEvents()) {
+        setSseConnected(false);
+        pollTimer = setInterval(poll, 5000);
+        return;
+      }
+      const source = boardEvents("/api/events");
+      connection = source;
+      source.onopen = () => setSseConnected(true);
+      source.onerror = () => {
+        setSseConnected(false);
+        publishFsDisconnect();
+      };
+      source.addEventListener("ready", event => {
+        const data = parseSseData<Record<string, unknown> & BoardLifecyclePayload>(event);
+        if (!data) return;
+        const issue = boardProtocolIssue(data);
+        if (issue) {
+          failProtocol(issue);
+          return;
+        }
+        const requestedAt = nextStamp();
+        applyWorkspaces(data as { hostHome?: string; workspaces?: string[] });
+        applyLifecycle(data);
+        applyArtifacts(data as { hostHome?: string; workspaces?: string[]; artifacts?: ArtifactView[] }, requestedAt);
+        if (typeof data.clientId === "string" && data.clientId) {
+          publishFsConnection(data.clientId, typeof data.fsSeq === "number" ? data.fsSeq : 0);
+        }
+      });
+      source.addEventListener("fs", event => {
+        const data = parseSseData<unknown>(event);
+        if (isBoardFsEvent(data)) publishFsEvent(data);
+      });
+      source.addEventListener("lifecycle", event => {
+        const data = parseSseData(event);
+        if (data) applyLifecycle(data);
+      });
+      source.addEventListener("workspaces", event => {
+        const data = parseSseData(event);
+        if (data) applyWorkspaces(data);
+      });
+      const handleItemsEvent = (event: Event) => {
+        const data = parseSseData<{ hostHome?: string; workspaces?: string[]; items?: BoardItem[]; lifecycle?: unknown; reason?: unknown }>(event);
+        if (!data) return;
+        const reason = parseSseReason(data.reason);
+        if (reason === "reset") onResetRef.current?.();
+        applyItems(data, nextStamp());
+      };
+      source.addEventListener("items", handleItemsEvent);
+      const handleTerminalsEvent = (event: Event) => {
+        const data = parseSseData<{ available?: boolean; terminals?: TerminalView[]; reason?: unknown }>(event);
+        if (!data) return;
+        applyTerminals(data, nextStamp());
+      };
+      source.addEventListener("terminals", handleTerminalsEvent);
+      const handleArtifactsEvent = (event: Event) => {
+        const data = parseSseData<{ hostHome?: string; workspaces?: string[]; artifacts?: ArtifactView[]; reason?: unknown }>(event);
+        if (!data) return;
+        applyArtifacts(data, nextStamp());
+      };
+      source.addEventListener("artifacts", handleArtifactsEvent);
+      const handleTasksEvent = (event: Event) => {
+        const data = parseSseData<{ tasks?: TaskRecord[]; task?: TaskRecord; reason?: unknown }>(event);
+        if (!data) return;
+        if (Array.isArray(data.tasks)) applyTasks(data, nextStamp());
+        else if (data.task) applyTaskLocal(data.task);
+      };
+      source.addEventListener("tasks", handleTasksEvent);
+      pollTimer = setInterval(() => {
+        if (source.readyState !== 1) poll();
+      }, 5000);
     };
-    source.addEventListener("items", handleItemsEvent);
-    const handleTerminalsEvent = (event: Event) => {
-      const data = parseSseData<{ available?: boolean; terminals?: TerminalView[]; reason?: unknown }>(event);
-      if (!data) return;
-      applyTerminals(data, nextStamp());
-    };
-    source.addEventListener("terminals", handleTerminalsEvent);
-    const handleArtifactsEvent = (event: Event) => {
-      const data = parseSseData<{ hostHome?: string; workspaces?: string[]; artifacts?: ArtifactView[]; reason?: unknown }>(event);
-      if (!data) return;
-      applyArtifacts(data, nextStamp());
-    };
-    source.addEventListener("artifacts", handleArtifactsEvent);
-    const handleTasksEvent = (event: Event) => {
-      const data = parseSseData<{ tasks?: TaskRecord[]; task?: TaskRecord; reason?: unknown }>(event);
-      if (!data) return;
-      if (Array.isArray(data.tasks)) applyTasks(data, nextStamp());
-      else if (data.task) applyTaskLocal(data.task);
-    };
-    source.addEventListener("tasks", handleTasksEvent);
-    const timer = setInterval(() => {
-      if (source.readyState !== 1) poll();
-    }, 5000);
-    return () => {
+    void start();
+    const timerCleanup = () => {
       disposed = true;
-      clearInterval(timer);
+      if (pollTimer) clearInterval(pollTimer);
+      pollTimer = null;
       publishFsDisconnect();
-      source.close();
+      connection?.close();
+      connection = null;
     };
+    return timerCleanup;
   }, []);
 
   return {
     hostHome, workspaces, defaultWorkspace, defaultWorkspaceSource, defaultWorkspaceError, workspaceEntries,
     items, terminals, terminalsAvailable, artifacts, tasks, sseConnected, lifecycle,
+    protocolReady, protocolError,
     beginLocalMutation, updateItemLocal, applyTaskLocal, refreshTerminals, refreshArtifacts,
     applyWorkspaceSnapshot: applyWorkspaces,
   };

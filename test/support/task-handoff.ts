@@ -5,6 +5,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type TestContext } from "node:test";
 import { setupHome } from "@herdr-bots/board/runner";
+import { WorkspaceRegistry } from "@herdr-bots/collab/registry";
 import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
 import { fixture } from "./board-server.ts";
 import { installFakeHc } from "./fake-hc.mjs";
@@ -35,12 +36,6 @@ function writeLocalConfig(home: string) {
   }, null, 2)}\n`);
 }
 
-function writeRegisteredWorkspaces(home: string, workspaces: string[]) {
-  const file = join(home, ".herdr-bots", "runtime", "board", "workspaces.json");
-  mkdirSync(join(home, ".herdr-bots", "runtime", "board"), { recursive: true });
-  writeFileSync(file, `${JSON.stringify({ workspaces }, null, 2)}\n`);
-}
-
 export function localFixture(t: TestContext) {
   const { root, home } = fixture(t);
   const fake = installFakeHc(root);
@@ -48,7 +43,9 @@ export function localFixture(t: TestContext) {
   setupHome({ homeDir: second });
   writeLocalConfig(home);
   writeLocalConfig(second);
-  writeRegisteredWorkspaces(home, [home, second]);
+  const registry = new WorkspaceRegistry(home);
+  registry.load();
+  registry.register(second);
   writeBot(home, "router", {
     description: "Default router", mode: "ro",
     taskHandler: { session: "per-task", capabilities: ["routing"] },

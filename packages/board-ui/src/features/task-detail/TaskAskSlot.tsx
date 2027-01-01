@@ -3,7 +3,7 @@ import type { TaskTimelineEvent, TaskRecord } from "../../entities/task/types.js
 import type { BoardItem } from "../../entities/ask-item/types.js";
 import type { TerminalView } from "../../entities/terminal/types.js";
 import { AskDeliveryInfo } from "../../entities/ask-item/ui.js";
-import { validateAskAnswers, type DraftMap, type ErrorMap } from "../../entities/ask-item/model.js";
+import { itemAssetScopeLabel, validateAskAnswers, type DraftMap, type ErrorMap } from "../../entities/ask-item/model.js";
 import { BADGE_BASE, BADGE_TONES, BTN_BASE, BTN_DEFAULT, BTN_SM } from "../../shared/ui/classes.js";
 import { Dot } from "../../shared/ui/Dot.js";
 import { Icon } from "../../shared/ui/Icon.js";
@@ -151,6 +151,10 @@ export function TaskAskSlot({
               <Dot tone={dotTone} /><span>{deliveryLabel(item)}</span>
             </span>
             <span class="font-mono text-[10.5px] text-muted">{item.id}</span>
+            <span class="font-mono text-[10.5px] text-muted" data-task-ask-asset-scope={itemAssetScopeLabel(item)} data-task-ask-scope-kind={item.assetScope.kind}>
+              {itemAssetScopeLabel(item)}
+            </span>
+            {item.scope ? <span class="text-[10.5px] text-muted" data-task-ask-scope-label={item.scope}>{item.scope}</span> : null}
           </span>
         </div>
         {item.summary ? <p class="m-0 text-[12.5px] leading-[1.55] text-ink-secondary">{item.summary}</p> : null}

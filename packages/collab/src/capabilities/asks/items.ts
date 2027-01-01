@@ -2,9 +2,13 @@ import { randomBytes } from "node:crypto";
 import { resolve } from "node:path";
 import { validateFields } from "@herdr-bots/protocol/fields";
 import { isTaskId } from "@herdr-bots/protocol/tasks";
+import type { AssetScope } from "@herdr-bots/protocol/asset-scope";
 import type { BoardField, BoardItem } from "@herdr-bots/protocol/types";
 import { boardItemFile, canonicalizeFiles } from "../../adapters/paths.js";
-import { listStoredItems, readStoredItem, storeItem } from "../../adapters/sqlite/assets.js";
+import { listStoredItems, readStoredItem, readTaskWorkspaceId, readWorkspaceLocation, storeItem } from "../../adapters/sqlite/assets.js";
+import { readTaskOrNull } from "../../adapters/storage.js";
+import { workspaceIdFor } from "../../adapters/workspace-identity.js";
+import { TaskStoreError } from "../../model/errors.js";
 import { ARTIFACT_ID_PATTERN, readArtifactOrNull } from "../artifacts/artifacts.js";
 
 export function createBoardItem(options: {
@@ -14,11 +18,14 @@ export function createBoardItem(options: {
   scope?: string | null;
   replyTo?: string | null;
   taskId?: string | null;
+  workspaceId?: string;
   fields?: BoardField[];
   files?: string[];
   artifacts?: string[];
   cwd?: string;
   env?: NodeJS.ProcessEnv;
+  askerRoleId?: string | null;
+  askedEpoch?: number | null;
 }): BoardItem {
   const home = resolve(options.home);
   const title = options.title?.trim();
@@ -26,9 +33,19 @@ export function createBoardItem(options: {
   if (options.taskId !== undefined && options.taskId !== null && !isTaskId(options.taskId)) {
     throw new Error(`Invalid task id "${String(options.taskId)}"`);
   }
+  const taskId = options.taskId ?? null;
+  if (taskId && !readTaskOrNull(home, taskId)) throw new TaskStoreError(`Task not found: ${taskId}`, 404, "not_found");
+  const workspaceId = options.workspaceId ?? workspaceIdFor(home);
+  if (!taskId && workspaceId !== workspaceIdFor(home) && !readWorkspaceLocation(home, workspaceId)) {
+    throw new TaskStoreError(`Workspace not found: ${workspaceId}`, 404, "not_found");
+  }
+  const assetScope: AssetScope = taskId
+    ? { kind: "task", taskId }
+    : { kind: "workspace", workspaceId };
+  const taskWorkspaceId = taskId ? readTaskWorkspaceId(home, taskId) : null;
   const fields = validateFields(options.fields ?? []);
   const files = canonicalizeFiles(options.files ?? [], options.cwd ?? process.cwd());
-  const artifacts = normalizeArtifactRefs(home, options.artifacts);
+  const artifacts = normalizeArtifactRefs(home, options.artifacts, assetScope, taskWorkspaceId);
   const env = options.env ?? process.env;
   const now = new Date().toISOString();
   const id = `q-${Date.now().toString(36)}-${randomBytes(4).toString("hex")}`;
@@ -39,8 +56,9 @@ export function createBoardItem(options: {
     title,
     summary: options.summary ?? "",
     scope: options.scope?.trim() || null,
+    assetScope,
     replyTo,
-    ...(options.taskId ? { taskId: options.taskId } : {}),
+    ...(taskId ? { taskId } : {}),
     bot: env.BOTS_CURRENT_BOT ?? null,
     team: env.BOTS_CURRENT_TEAM ?? null,
     role: env.BOTS_CURRENT_ROLE ?? null,
@@ -56,11 +74,23 @@ export function createBoardItem(options: {
       attempts: 0,
     },
   };
-  storeItem(home, item);
+  storeItem(home, item, taskId
+    ? { askerRoleId: options.askerRoleId ?? null, askedEpoch: options.askedEpoch ?? null }
+    : undefined);
   return item;
 }
 
-function normalizeArtifactRefs(home: string, raw: unknown): string[] | undefined {
+function artifactVisibleIn(scope: AssetScope, taskWorkspaceId: string | null, artifactScope: AssetScope): boolean {
+  if (scope.kind === "task") {
+    if (artifactScope.kind === "task") return artifactScope.taskId === scope.taskId;
+    return taskWorkspaceId !== null && artifactScope.workspaceId === taskWorkspaceId;
+  }
+  return artifactScope.kind === "workspace" && artifactScope.workspaceId === scope.workspaceId;
+}
+
+function normalizeArtifactRefs(
+  home: string, raw: unknown, scope: AssetScope, taskWorkspaceId: string | null,
+): string[] | undefined {
   if (raw === undefined) return undefined;
   if (!Array.isArray(raw)) throw new Error("artifacts must be a list of artifact ids");
   const ids: string[] = [];
@@ -68,15 +98,22 @@ function normalizeArtifactRefs(home: string, raw: unknown): string[] | undefined
     if (typeof item !== "string" || !ARTIFACT_ID_PATTERN.test(item)) {
       throw new Error(`Invalid artifact id "${String(item)}"`);
     }
-    if (!readArtifactOrNull(home, item)) throw new Error(`Artifact not found in workspace: ${item}`);
+    const artifact = readArtifactOrNull(home, item);
+    if (!artifact) throw new Error(`Artifact not found in workspace: ${item}`);
+    if (!artifactVisibleIn(scope, taskWorkspaceId, artifact.assetScope)) {
+      throw new TaskStoreError(`Artifact ${item} is not visible in this scope`, 403, "forbidden");
+    }
     if (!ids.includes(item)) ids.push(item);
   }
   return ids;
 }
 
+export function compareItemOrder(a: BoardItem, b: BoardItem): number {
+  return b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id);
+}
+
 export function listBoardItems(home: string): BoardItem[] {
-  const items = listStoredItems(home);
-  return items.sort((a, b) => (b.createdAt.localeCompare(a.createdAt)) || a.id.localeCompare(b.id));
+  return listStoredItems(home).sort(compareItemOrder);
 }
 
 export function readBoardItem(home: string, id: string): BoardItem {

@@ -112,8 +112,10 @@ function applyReceipt(row: LegacyRecord | undefined, id: string, status: string,
     && Number.isFinite(Date.parse(receipt.deliveredAt)) ? receipt.deliveredAt : undefined;
   const result = status === "delivered" ? { deliveredAt } : { error: "Missing reliable legacy send confirmation" };
   if (row?.table === "items" && validItem(row.data) && row.data.delivery.status === "delivering") {
-    const delivery = { ...row.data.delivery, id, outcome: status, ...result,
-      status: status === "delivered" ? status : "delivery_failed" };
+    const delivered = status === "delivered";
+    const outcome: "delivered" | "unknown" = delivered ? "delivered" : "unknown";
+    const deliveryStatus: "delivered" | "delivery_failed" = delivered ? "delivered" : "delivery_failed";
+    const delivery = { ...row.data.delivery, id, outcome, ...result, status: deliveryStatus };
     row.data = { ...row.data, delivery };
   }
   if (row?.table === "tasks") {

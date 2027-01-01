@@ -31,7 +31,7 @@
 
 分散写 JSON 与锁文件无法保证业务变更、入队和回执同时生效。Board 在 Node.js 22.19+ 用内置 `node:sqlite` 的 `DatabaseSync` 读写 `<home>/.herdr-bots/runtime/board/board.db`。`PRAGMA user_version` 管结构版本，WAL 允许并发读，写事务串行，启用外键、`busy_timeout=5000` 和 `synchronous=NORMAL`。Task、Ask、Artifact 元数据、工作区注册与默认选择、Task Context 统一入库。`tasks/<id>/files/` 附件、配置、日志和 `.jsonl` 会话留在原位。
 
-升级先停旧版写入方和旧 Board，完整备份 `.herdr-bots/`，换新版后按工作区运行 `board migrate --dry-run --json` 只读盘点，再用 `board migrate --json` 导入。首次打开存储（包括 `board reply` 的绑定检查）也会触发导入。建库前若发现同工作区 `server.json` 的 PID 仍存活，拒绝首次迁移。此检查无法覆盖所有离线写入方。单事务导入并核对 ID、内容与数量，提交后才将核验过的 JSON 和残留锁移入 `legacy-json-backup-<timestamp>-<uuid>/`。导入回执防重复，归档中断可接续。核查警告和跳过清单，保留未核验原件，按[恢复步骤](../../skills/herdr-bots/references/board.md#sqlite-upgrade-and-recovery)复核后重启新版服务并刷新页面。
+升级先停旧版写入方和旧 Board，完整备份 `.herdr-bots/`，换新版后按工作区运行 `board migrate --dry-run --json` 只读盘点（含 `sourceFingerprint`、`conflicts`、`orphans`、`skipped`、`estimatedChanges`），再用 `board migrate --json` 显式导入；执行可附 `--fingerprint <hash>` 校验源未变。普通打开遇旧版数据库、损坏文件或未迁移的旧 JSON 会拒绝且不写入，不再隐式首读迁移（ADR 0009 修订）。建库前若发现同工作区 `server.json` 的 PID 仍存活，拒绝迁移。此检查无法覆盖所有离线写入方。单事务导入并核对 ID、内容与数量，提交后才将核验过的 JSON 和残留锁移入 `legacy-json-backup-<timestamp>-<uuid>/`。导入回执防重复，归档中断可接续；已 v3 重跑只复核并续做归档。核查警告和跳过清单，保留未核验原件，按[恢复步骤](../../skills/herdr-bots/references/board.md#sqlite-upgrade-and-recovery)复核后重启新版服务并刷新页面。
 
 `packages/hc` 为 `bots send`、`bots reply` 与 Board 按目标串行投递，业务决策留在 Board。Board 在业务事务内将 Task 事件、Ask 答复、Worker 回报、提醒和简讯的原件写入 Durable Outbox（`delivery_queue`），在事务外调用终端。出队时复核目标、任期、结单、选中任务与回执，取消失效项。连续追信息按序合并并保留事件 ID 和附件，同任务重复提醒只留最新。当前任务的多类消息可组成有序分段的 Batch Envelope，保留各段来源、机器头和正文，送达后在一个事务内逐条确认。非当前任务只发 `[TASK_DIGEST]` 索引，按 [ADR 0006](0006-task-owner-response.md) 切入并逐项回应。
 
@@ -39,7 +39,7 @@ Board 重启接续仍有效的 `queued`，保留 `id` 等待。跨过发送边�
 
 ## 无头 API 与多前端
 
-Board 采用 API-First 设计。`board/server/` 支持仅提供 API/SSE 的无头运行，静态前端可选。`/api/health` 报告 `protocolMajor` 与 `capabilities`，供客户端判断协议兼容性与可用功能。`board/tui/` 只通过协议和 API 或存储接口访问数据，独立于服务端内部实现。Web 端仅依赖 `@herdr-bots/protocol` 和统一的 `apiBase` / token 抽象，支持随包托管、独立托管和未来的 `herdr-app` mod。
+Board 采用 API-First 设计。`board/server/` 支持仅提供 API/SSE 的无头运行，静态前端可选。`/api/health` 报告 `protocolMajor` 与 `capabilities`，供客户端判断协议兼容性与可用功能；当前要求 `protocolMajor: 2` 与 `scoped-assets`，旧服务端触发升级与重启提示（ADR 0009）。`board/tui/` 只通过协议和 API 或存储接口访问数据，独立于服务端内部实现。Web 端仅依赖 `@herdr-bots/protocol` 和统一的 `apiBase` / token 抽象，支持随包托管、独立托管和未来的 `herdr-app` mod。
 
 ## 分发与迁移
 

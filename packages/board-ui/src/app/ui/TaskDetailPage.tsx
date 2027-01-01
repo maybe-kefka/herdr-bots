@@ -196,7 +196,7 @@ export function TaskDetailPage({
   };
 
   return (
-    <div class="flex min-h-0 min-w-0 flex-1 flex-col bg-surface" data-task-detail-page="true">
+    <div class="flex min-h-0 min-w-0 flex-1 flex-col bg-surface" data-task-detail-page="true" data-task-revision={String(task.revision ?? 1)}>
       <TopStrip
         staleBuild={staleBuild}
         tabs={
@@ -272,6 +272,7 @@ export function TaskDetailPage({
               <span title={task.cwd}>{baseName(task.cwd)}</span>
               <span>·</span>
               <time dateTime={task.createdAt} title={task.createdAt}>{relativeTime(task.createdAt)} 创建</time>
+              <span data-task-revision-label="true">· rev {task.revision ?? 1}</span>
               {attachments.length ? <span>· {attachments.length} 个附件</span> : null}
             </div>
             {task.prompt ? <div class="mt-4 max-w-[52em] text-[14px] text-ink-secondary"><CollapsibleMarkdown source={task.prompt} /></div> : null}

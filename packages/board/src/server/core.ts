@@ -15,6 +15,7 @@ import { WorkspaceRegistry, type RegisterWorkspaceResult, type RemoveWorkspaceRe
 import { listBoardItems } from "@herdr-bots/collab/asks";
 import { publishDeliveries, tryDeliverBoardItem } from "@herdr-bots/collab/delivery";
 import { isRecord, type BoardItem } from "@herdr-bots/protocol";
+import { BOARD_CAPABILITY_SCOPED_ASSETS, BOARD_PROTOCOL_MAJOR } from "@herdr-bots/protocol/asset-scope";
 import { baseUrlFor } from "../client/discovery.js";
 import type { BoardServerInfo } from "../client/types.js";
 import type { BoardWorkspacesPayload } from "@herdr-bots/protocol/catalog";
@@ -168,7 +169,10 @@ export abstract class BoardServerCore {
   }
 
   protected get protocol() {
-    return { protocolMajor: 1, capabilities: this.webEnabled ? ["rest", "sse", "web"] : ["rest", "sse"] };
+    const capabilities = this.webEnabled
+      ? ["rest", "sse", "web", BOARD_CAPABILITY_SCOPED_ASSETS]
+      : ["rest", "sse", BOARD_CAPABILITY_SCOPED_ASSETS];
+    return { protocolMajor: BOARD_PROTOCOL_MAJOR, capabilities };
   }
 
   protected abstract stop(): Promise<void>;

@@ -1109,8 +1109,8 @@ export function createBrowserEnv({ baseUrl, token, appJs, html = "", storage: pr
     if (typeof init.body === "string") {
       try { parsedBody = JSON.parse(init.body); } catch { parsedBody = init.body; }
     }
-    if (beforeRequest) await beforeRequest({ url, method, body: parsedBody });
-    const response = await fetch(url, { ...init, headers });
+    const override = beforeRequest ? await beforeRequest({ url, method, body: parsedBody }) : undefined;
+    const response = override instanceof Response ? override : await fetch(url, { ...init, headers });
     requests.push({
       method, url, body: parsedBody,
       headerRecord: Object.fromEntries(headers.entries()),

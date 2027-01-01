@@ -1,4 +1,4 @@
-import { withBoardDatabase } from "./support/board-database.ts";
+import { createLegacyDatabase, withBoardDatabase } from "./support/board-database.ts";
 import { useTaskContext } from "@herdr-bots/collab/task-context";
 import { bindTaskWorker } from "@herdr-bots/collab/task-workers";
 import { commitDelivery, settleDelivery, enqueueDelivery, listDeliveries } from "@herdr-bots/collab/queue";
@@ -10,7 +10,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { boardItemFile, boardPaths, boardTaskFile } from "@herdr-bots/collab/paths";
 import { readTerminalDelivery } from "@herdr-bots/hc/delivery";
-import { addUserFollowup, createTaskRecord } from "@herdr-bots/collab/tasks";
+import { addUserFollowup, createTask, createTaskRecord } from "@herdr-bots/collab/tasks";
 import { atomicWriteJson } from "@herdr-bots/board/client/io";
 import { boardTaskPorts } from "@herdr-bots/board/runner/task-ports";
 import { followupTaskEntry } from "@herdr-bots/collab/task-service";
@@ -221,17 +221,26 @@ function residentTask(home: string) {
   });
 }
 
-test("upgrading a version-one Board preserves originals without inferring historical batches", t => {
+test("explicit migration upgrades a version-one Board preserving originals without inferring batches", t => {
   const { home } = localFixture(t);
-  const task = residentTask(home);
-  enqueueDelivery(home, "prior", { target: "t1000", message: "Original" });
-  withBoardDatabase(home, db => {
-    db.exec("DROP TABLE IF EXISTS delivery_batches; PRAGMA user_version = 1");
+  for (const suffix of ["", "-wal", "-shm"]) rmSync(boardPaths(home).database + suffix, { force: true });
+  const task = createTask({
+    title: "Legacy", workspace: home, cwd: home, source: "cli",
+    owner: { name: "supervisor", workspace: home, session: "resident", terminalId: "t1000" },
   });
+  createLegacyDatabase(home, 1, db => {
+    db.prepare("INSERT INTO tasks(id,data) VALUES (?,?)").run(task.id, JSON.stringify(task));
+    db.prepare("INSERT INTO delivery_queue(id,data) VALUES (?,?)")
+      .run("prior", JSON.stringify({ target: "t1000", message: "Original" }));
+  });
+  assert.throws(() => readTask(home, task.id), /Unsupported Board database version 1/);
+  const report = migrateBoard(home);
+  assert.equal(report.from, 1);
+  assert.equal(report.to, 3);
   assert.deepEqual(readTask(home, task.id), task);
   assert.partialDeepStrictEqual(listDeliveries(home), [{ id: "prior", data: { message: "Original" } }]);
   withBoardDatabase(home, db => {
-    assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, 2);
+    assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, 3);
     assert.deepEqual(db.prepare("SELECT * FROM delivery_batches").all(), []);
   });
 });
@@ -280,6 +289,7 @@ test("a legacy digest without a holder wakes its resident with an index only", a
   });
   atomicWriteJson(boardTaskFile(home, first.id), first);
   atomicWriteJson(boardTaskFile(home, other.id), task);
+  migrateBoard(home);
   fake.writeState({ terminals: [{ address: "t1000", labels: { kind: "agent" }, state: "live", status: "idle" }] });
   await useTaskContext(home, "t1000", first.id);
   await startServer(t, { home, env: fake.env(), deliveryIntervalMs: 50, livenessCheckIntervalMs: 50 });

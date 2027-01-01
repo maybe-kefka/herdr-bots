@@ -82,7 +82,7 @@ function migrationTest(name: string, check: (home: string, second: string, migra
   });
 }
 
-migrationTest("migrate --dry-run inventories valid and damaged JSON without touching the workspace", (home, second, migrate) => {
+migrationTest("migrate --dry-run on an initialized workspace inventories legacy JSON without writing", (home, second, migrate) => {
   const { dir, itemsDir, database } = boardPaths(home);
   const task = create(second);
   put(boardTaskFile(home, task.id), task);
@@ -92,15 +92,26 @@ migrationTest("migrate --dry-run inventories valid and damaged JSON without touc
   const report = migrate(["migrate", "--dry-run", "--json", "--home", home]);
   const counts = record(report.counts);
   assert.equal(report.dryRun, true);
-  assert.equal(counts.tasks, 1);
-  assert.equal(counts.workspaces, 1);
+  assert.equal(report.from, 3);
+  assert.equal(report.to, 3);
+  assert.equal(typeof report.sourceFingerprint, "string");
+  assert.equal(counts.tasks, 0);
+  assert.equal(counts.workspaces, 2);
   assert.equal(counts.items, 0);
+  assert.equal(record(report.estimatedChanges as Record<string, unknown>).asks, 0);
+  assert.equal(record(report.estimatedChanges as Record<string, unknown>).tasks, 1);
   assert.ok(Array.isArray(report.skipped));
   assert.ok(Array.isArray(report.warnings));
+  assert.ok(Array.isArray(report.conflicts));
+  assert.ok(Array.isArray(report.orphans));
+  assert.equal(report.imported, 0);
+  assert.equal(report.archived, 0);
+  assert.equal(report.backupDir, "");
   assert.equal(report.skipped.length, 2);
   assert.match(report.warnings.join(" "), /truncated.json/);
   assert.deepEqual(readdirSync(dir, { recursive: true }), before);
-  assert.equal(existsSync(database), false);
+  assert.equal(existsSync(database), true);
+  assert.equal(readdirSync(dir).some(name => name.startsWith("legacy-json-backup-")), false);
   assert.equal(readFileSync(join(itemsDir, "truncated.json"), "utf8"), "{");
 });
 
@@ -125,10 +136,11 @@ migrationTest("first open verifies and archives only migrated files, retaining a
   const artifactFile = join(boardPaths(home).artifactsDir, artifact.id + ".json");
   put(artifactFile, artifact);
   const collection = join(dir, "artifacts.json");
-  put(collection, [artifact, { ...artifact, id: "also" }, { id: "damaged" }]);
+  put(collection, [artifact, { ...artifact, id: "also", name: "also" }, { id: "damaged" }]);
   const invalid = boardTaskFile(home, "wrong-id");
   put(invalid, task);
   put(workspacesFile, { workspaces: [home, second], defaultWorkspace: second });
+  migrateBoard(home);
   assert.equal(listTasks(home).length, 2);
   assert.equal(readBoardItem(home, answered.id).delivery.status, "pending");
   assert.equal(readBoardItem(home, ask.id).status, "open");
@@ -171,7 +183,7 @@ migrationTest("legacy delivery journals preserve original IDs, requests and unce
   put(join(deliveries, "ask-send", "state.json"), { target: "t1000", sending: false });
   put(join(deliveries, "ask-send", "request.json"), { message: "Ask", target: "t1000", context: { askId: ask.id } });
   put(join(deliveries, "other", "request.json"), { target: "t1000", context: { kind: "collab" } });
-  for (const imported of [8, 0]) {
+  for (const imported of [7, 0]) {
     const report = migrate(["migrate", "--home", home, "--json"]);
     assert.equal(report.imported, imported);
   }
@@ -299,7 +311,7 @@ test("independent migration processes reconcile the same first open and archive 
     put(boardTaskFile(home, task.id), task);
   }
   const reports = await Promise.all(Array.from({ length: 5 }, () => cliOnline(["migrate", "--json", "--home", home], {})));
-  assert.equal(reports.reduce((n, report) => n + report.imported, 0), 13);
+  assert.equal(reports.reduce((n, report) => n + report.imported, 0), 12);
   assert.equal(listTasks(home).length, 12);
   assert.deepEqual(reports.flatMap(report => report.warnings), []);
   assert.deepEqual(migrateBoard(home).warnings, []);
@@ -315,7 +327,7 @@ test("first open after archive interruption resumes verified files without reimp
   if (restricted) chmodSync(dirname(file), 0o500);
   try {
     const result = migrateBoard(home);
-    assert.equal(result.imported, 2);
+    assert.equal(result.imported, 1);
     if (restricted) {
       assert.ok(existsSync(file));
       assert.match(result.warnings.join(" "), /task.json/);
@@ -412,12 +424,12 @@ test("verification failure rolls back the entire import and never archives parti
   const task = create(second);
   const item = createBoardItem({ home: second, title: "Decide" });
   withBoardDatabase(home, db => db.exec(`
-    CREATE TRIGGER fault AFTER INSERT ON items BEGIN DELETE FROM items WHERE id=new.id; END
+    CREATE TRIGGER fault AFTER INSERT ON asks BEGIN DELETE FROM asks WHERE id=new.id; END
   `));
   const file = boardTaskFile(home, task.id);
   put(file, task);
   put(boardItemFile(home, item.id), item);
-  assert.throws(() => migrateBoard(home), /verification/);
+  assert.throws(() => migrateBoard(home), /count check for asks|verification/);
   assert.ok(existsSync(file));
   assert.deepEqual(listTasks(home), []);
   withBoardDatabase(home, db => db.exec("DROP TRIGGER fault"));
@@ -499,7 +511,7 @@ migrationTest("a matching SQLite artifact earns a receipt that preserves a later
   assert.deepEqual(listArtifacts(home), []);
 });
 
-test("changed metadata with the same identity stays unarchived across repeated migrations", t => {
+test("changed metadata with the same identity conflicts and stays unarchived", t => {
   const { home } = localFixture(t);
   const artifact = addArtifact({ home, name: "stable", target: "https://example.org" }).artifact;
   const different = { ...artifact, title: "Conflict" };
@@ -507,12 +519,13 @@ test("changed metadata with the same identity stays unarchived across repeated m
   const collection = join(boardPaths(home).dir, "artifacts.json");
   put(file, different);
   put(collection, [different]);
-  const report = migrateBoard(home);
-  assert.equal(report.imported, 0);
-  assert.equal(report.archived, 0);
+  const dry = migrateBoard(home, true);
+  assert.equal(dry.conflicts.length, 1);
+  assert.equal(dry.conflicts[0]?.kind, "content_mismatch");
+  assert.throws(() => migrateBoard(home), /blocked by 1 conflict/);
   for (const path of [file, collection]) {
     assert.ok(existsSync(path));
-    assert.ok(report.warnings.includes(`${relative(boardPaths(home).dir, path)}: Conflicting artifacts id ${artifact.id}`));
+    assert.ok(dry.warnings.includes(`${relative(boardPaths(home).dir, path)}: Conflicting artifacts id ${artifact.id}`));
   }
   assert.deepEqual(listArtifacts(home), [artifact]);
 });
@@ -544,10 +557,16 @@ test("new tasks use the versioned WAL database and expose indexed state", t => {
   const db = new DatabaseSync(join(boardPaths(home).dir, "board.db"), { readOnly: true });
   try {
     assert.equal(db.prepare("PRAGMA journal_mode").get()?.journal_mode, "wal");
-    assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, 2);
-    assert.deepEqual({ ...db.prepare("SELECT id, status, owner_epoch, updated_at FROM tasks").get() }, {
-      id: task.id, status: "working", owner_epoch: 1, updated_at: task.updatedAt,
+    assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, 3);
+    assert.deepEqual({ ...db.prepare("SELECT id, status, owner_epoch, updated_at, revision FROM tasks").get() }, {
+      id: task.id, status: "working", owner_epoch: 1, updated_at: task.updatedAt, revision: 1,
     });
+    assert.deepEqual(db.prepare("SELECT storage_name, kind FROM task_files WHERE task_id=?").all(task.id), []);
+    assert.deepEqual(db.prepare("SELECT artifact_id FROM task_artifacts WHERE task_id=?").all(task.id), []);
+    const storedTask = db.prepare("SELECT data FROM tasks WHERE id=?").get(task.id);
+    const stored = JSON.parse(String(storedTask?.data)) as Record<string, unknown>;
+    assert.equal("files" in stored, false);
+    assert.equal("artifacts" in stored, false);
   } finally { db.close(); }
   assert.deepEqual(readTask(home, task.id), task);
 });

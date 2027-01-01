@@ -1,7 +1,7 @@
 import { once } from "node:events";
 import { postBoardJson, probeBoardHealth, readBoardServerInfo } from "../client/discovery.js";
 import type { BoardServerInfo } from "../client/types.js";
-import { sleep } from "./helpers.js";
+import { assertBoardHealth, sleep } from "./helpers.js";
 import type { BoardTui } from "../tui/index.js";
 
 interface TuiSessionOptions {
@@ -42,7 +42,10 @@ export async function runTuiSession(options: TuiSessionOptions): Promise<number>
     while (!signal.aborted && Date.now() < deadline) {
       if (!info) {
         const candidate = readBoardServerInfo(hostHome);
-        if (candidate && await probeBoardHealth(candidate, 1200)) info = candidate;
+        if (candidate && await probeBoardHealth(candidate, 1200)) {
+          await assertBoardHealth(candidate);
+          info = candidate;
+        }
       }
       if (signal.aborted) return 0;
       if (info) {

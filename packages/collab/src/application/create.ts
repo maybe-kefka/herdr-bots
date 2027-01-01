@@ -1,7 +1,9 @@
 import { rmSync } from "node:fs";
 import { boardTaskDir, sameBoardHome } from "../adapters/paths.js";
 import { readTaskOrNull, withTaskLocks } from "../adapters/storage.js";
-import { prepareTaskAttachments, writeTaskAttachmentFiles, type TaskAttachmentUpload } from "../capabilities/files/attachments.js";
+import {
+  prepareTaskAttachments, removeUnreferencedTaskFiles, writeTaskAttachmentFiles, type TaskAttachmentUpload,
+} from "../capabilities/files/attachments.js";
 import { TaskStoreError } from "../model/errors.js";
 import { resolveTaskHandler } from "../registry/handlers.js";
 import { newTaskId, ownerLaunchFailure } from "../task/records.js";
@@ -61,6 +63,7 @@ export async function createTaskEntry(
         artifacts: input.artifacts ?? [],
       }, held));
     } catch (error) {
+      removeUnreferencedTaskFiles(context.home, taskId, attachments.map(attachment => attachment.storageName));
       if (!readTaskOrNull(context.home, taskId)) {
         rmSync(boardTaskDir(context.home, taskId), { recursive: true, force: true });
       }

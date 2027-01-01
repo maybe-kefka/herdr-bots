@@ -32,6 +32,7 @@ function TaskCard({ task, activity, onOpen }: { task: TaskRecord; activity?: Tas
   return (
     <div
       data-task-card={task.id}
+      data-task-revision={String(task.revision ?? 1)}
       role="button"
       tabIndex={0}
       class={CARD_BASE}
