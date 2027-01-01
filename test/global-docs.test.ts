@@ -281,7 +281,7 @@ test("workflow docs cover managed exec, board liveness, context subjects and def
   expectMarkers("session-rules.md", sessionRules, ["bots exec -- <cmd>", "slow builds", "tests", "servers", "--wait", "[JOB]"]);
   const cliSkill = read(join(PACKAGE_ROOT, "assets", "bots-cli", "SKILL.md"));
   expectMarkers("assets/bots-cli/SKILL.md", cliSkill, [
-    "bots exec", "--wait", "[JOB]", "bots exec ls", "bots exec log", "bots exec stop",
+    "bots exec", "--wait", "[JOB]", "bots exec ls", "bots exec log", "bots exec stop", "bots exec hint <job-id>",
     "--name", "--scope", "--timeout", "context subjects", "role-private", "*.local.*", "cwd/tools",
     "caller directory",
   ]);
@@ -311,7 +311,7 @@ test("workflow docs cover managed exec, board liveness, context subjects and def
   ]);
   const manual = BOTS_SKILL_MANUAL;
   expectMarkers("bots --skill", manual, [
-    "bots exec", "--wait", "[JOB]", "bots exec ls", "bots exec log", "bots exec stop",
+    "bots exec", "--wait", "[JOB]", "bots exec ls", "bots exec log", "bots exec stop", "bots exec hint <job-id>",
     "context subject",
     "session → bot → repo → team → role", "role-private", "*.local.*", "cwd/tools",
     "caller's current directory",
@@ -333,7 +333,7 @@ test("workflow docs cover managed exec, board liveness, context subjects and def
   ]);
   const paradigm = read(join(PACKAGE_ROOT, "docs", "PARADIGM.md"));
   expectMarkers("PARADIGM.md", paradigm, [
-    "context subjects", "session → bot → repo → team → role", "bots exec", "[RUN_STALLED]", "cwd/tools",
+    "context subjects", "session → bot → repo → team → role", "bots exec", "bots exec hint <job-id>", "[RUN_STALLED]", "cwd/tools",
   ]);
 });
 

@@ -16,6 +16,7 @@ const serialNames = [
   "collab-e2e.test.ts", // Mutates labels and closes live terminal trees.
   "exec-faux-lifecycle.test.ts", // Drives a live faux parent and its hc jobs.
   "exec-stop.test.ts", // Stops live hc jobs and checks labels, signals and terminal cleanup.
+  "exec-jobs-hint-real-hc.test.ts", // Drives live hc owners and jobs to verify [JOB_HINT] intervals and exit cleanup.
   "local-cli-e2e.test.ts", // Drives live delivery watchers and terminal cleanup.
 ];
 const e2eNames = [

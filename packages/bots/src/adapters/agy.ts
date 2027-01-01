@@ -319,6 +319,10 @@ function build({ launchId, bot, spawnLabel, launch, context, mode, cwd, trust, r
     }
     sourceDigest.update("\0");
   }
+  const boardEnabled =
+    (context.skillEntries ?? []).some((entry) => entry.name === "board-cli") ||
+    context.skillPaths.some((skillPath) =>
+      basename(skillPath) === "board-cli" || basename(dirname(skillPath)) === "board-cli");
   const sessionContext = {
     bot: bot.name,
     role: team?.role ?? bot.role,
@@ -326,6 +330,7 @@ function build({ launchId, bot, spawnLabel, launch, context, mode, cwd, trust, r
     mode,
     spawn: effectiveSpawn,
     home,
+    boardEnabled,
   };
   const bundleKey = JSON.stringify({
     ...sessionContext,
@@ -394,14 +399,26 @@ function build({ launchId, bot, spawnLabel, launch, context, mode, cwd, trust, r
       "herdr-bots": {
         SessionStart: handlers,
         PreToolUse: [{
-          matcher: "invoke_subagent|define_subagent|run_workflow|swarm|run_command|ask_question|schedule|write_file|edit_file",
+          matcher: "invoke_subagent|define_subagent|run_workflow|swarm|run_command|manage_task|ask_question|schedule|write_file|edit_file",
           hooks: handlers,
         }],
+      },
+    };
+    const pluginDir = join(agentsDir, "plugins", "herdr-bots-exec");
+    const pluginConfig = { name: "herdr-bots-exec" };
+    const mcpConfig = {
+      mcpServers: {
+        "herdr-bots-exec": {
+          command: process.execPath,
+          args: [join(assetsDir, "agy-exec-mcp.mjs"), "--context", contextPath],
+        },
       },
     };
     generatedFiles.push(
       { path: contextPath, content: `${JSON.stringify(sessionContext, null, 2)}\n` },
       { path: hooksPath, content: `${JSON.stringify(hooksConfig, null, 2)}\n` },
+      { path: join(pluginDir, "plugin.json"), content: `${JSON.stringify(pluginConfig, null, 2)}\n` },
+      { path: join(pluginDir, "mcp_config.json"), content: `${JSON.stringify(mcpConfig, null, 2)}\n` },
     );
   }
 

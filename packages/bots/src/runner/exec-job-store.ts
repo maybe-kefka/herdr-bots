@@ -26,9 +26,14 @@ export interface JobRecord {
   notified?: boolean;
   notifyError?: string | null;
   logError?: string | null;
+  hintIntervalSec: number;
+  lastHintAt: string | null;
+  hintCount: number;
+  hintUpdatedAt: string | null;
 }
 
 export const JOBS_RECENT_WINDOW_MS = 24 * 60 * 60 * 1000;
+export const DEFAULT_HINT_INTERVAL_SEC = 300;
 export const JOB_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
 const LOCK_STALE_MS = 10000;
@@ -168,7 +173,28 @@ export function withJobLock<T>(jobsDir: string, jobId: string, fn: () => T): T {
 
 const JOB_STATUSES = new Set(["running", "exited", "stopped", "failed"]);
 
-function isJobRecord(value: unknown): value is JobRecord {
+type JobHintFields = "hintIntervalSec" | "lastHintAt" | "hintCount" | "hintUpdatedAt";
+type StoredJobRecord = Omit<JobRecord, JobHintFields> & Partial<Pick<JobRecord, JobHintFields>>;
+
+function isNonNegativeInteger(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+function isNullableString(value: unknown): value is string | null {
+  return value === null || typeof value === "string";
+}
+
+function normalizeJobRecord(record: StoredJobRecord): JobRecord {
+  return {
+    ...record,
+    hintIntervalSec: record.hintIntervalSec ?? DEFAULT_HINT_INTERVAL_SEC,
+    lastHintAt: record.lastHintAt ?? null,
+    hintCount: record.hintCount ?? 0,
+    hintUpdatedAt: record.hintUpdatedAt ?? null,
+  };
+}
+
+function isJobRecord(value: unknown): value is StoredJobRecord {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const record = value as Record<string, unknown>;
   return typeof record.jobId === "string" && isValidJobId(record.jobId)
@@ -180,7 +206,11 @@ function isJobRecord(value: unknown): value is JobRecord {
     && [record.pid, record.exitCode, record.supervisorPid ?? null].every(field => field === null || Number.isInteger(field))
     && [record.notifyError, record.logError].every(field => field === undefined || field === null || typeof field === "string")
     && (record.error === undefined || typeof record.error === "string")
-    && (record.notified === undefined || typeof record.notified === "boolean");
+    && (record.notified === undefined || typeof record.notified === "boolean")
+    && (record.hintIntervalSec === undefined || isNonNegativeInteger(record.hintIntervalSec))
+    && (record.lastHintAt === undefined || isNullableString(record.lastHintAt))
+    && (record.hintCount === undefined || isNonNegativeInteger(record.hintCount))
+    && (record.hintUpdatedAt === undefined || isNullableString(record.hintUpdatedAt));
 }
 
 export function readJobRecord(jobsDir: string, jobId: string): JobRecord | null {
@@ -189,7 +219,7 @@ export function readJobRecord(jobsDir: string, jobId: string): JobRecord | null 
   if (!existsSync(file)) return null;
   try {
     const record: unknown = JSON.parse(readFileSync(file, "utf8"));
-    return isJobRecord(record) ? record : null;
+    return isJobRecord(record) ? normalizeJobRecord(record) : null;
   } catch {
     return null;
   }

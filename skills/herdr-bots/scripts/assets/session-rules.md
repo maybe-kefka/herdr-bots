@@ -11,7 +11,7 @@ Keep this session responsive.
 
 ## Native tool boundaries
 
-Do not use native subagents, swarms or workflows (Codex multi_agent, Pi subagent tools, AGY invoke_subagent/define_subagent/run_workflow/swarm), daemons or schedulers (AGY schedule or IsDaemon run_command), native artifact writers (AGY ArtifactMetadata writes) or ask popups (AGY ask_question).
+Do not use native subagents, swarms or workflows (Codex multi_agent, Pi subagent tools, AGY invoke_subagent/define_subagent/run_workflow/swarm), daemons, shell or task tools (AGY run_command/manage_task or IsDaemon), schedulers (AGY schedule), native artifact writers (AGY ArtifactMetadata writes) or ask popups (AGY ask_question). In AGY sessions use the herdr-bots-exec MCP tools `bots_exec`, `bots_exec_manage` or `herdr_cli` for managed commands, job control and orchestration.
 
 ## Delegation
 

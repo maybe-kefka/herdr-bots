@@ -24,7 +24,7 @@ Inputs include `launchId`, `continuingSession`, `sessionProfile`, `hasTaskEnvelo
 
 ## Native tool boundaries
 
-Keep native CLI scheduling and delegation behind `bots`: Codex always passes `--disable multi_agent`; Pi excludes native `*subagent*` tools by default; AGY registers its `PreToolUse` hook (`agy-hook.mjs`) to block `invoke_subagent`/`define_subagent`/`run_workflow`/`swarm` (native subagent/workflow), `ask_question`, `schedule`, `run_command` with `IsDaemon` strictly `true`, `write_file`/`edit_file` carrying `ArtifactMetadata` (native artifact), and bare `hc run` launches of Pi/AGY/Codex, with task-specific guidance for `board ask` and `board artifact`. Session rules state the same boundary.
+Keep native CLI scheduling and delegation behind `bots`: Codex always passes `--disable multi_agent`; Pi excludes native `*subagent*` tools by default; AGY registers its `PreToolUse` hook (`agy-hook.mjs`) to block `invoke_subagent`/`define_subagent`/`run_workflow`/`swarm`, `ask_question`, `schedule`, every `run_command`/`manage_task` (any `IsDaemon`) and `write_file`/`edit_file` carrying `ArtifactMetadata`; MCP tools reject bare `hc run` coding CLIs, with task guidance for `board ask` and `board artifact`. Session rules match.
 
 ## Per-launch project trust
 

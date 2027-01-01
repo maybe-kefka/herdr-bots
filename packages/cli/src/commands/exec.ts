@@ -1,5 +1,5 @@
 import type { Command } from "commander";
-import { startJob, exitCodeFor, formatExitLabel, listJobs, readJobLog, waitForJob, executeStopJob, readJobRecord, type JobRecord } from "@herdr-bots/bots/runner";
+import { DEFAULT_HINT_INTERVAL_SEC, startJob, exitCodeFor, formatExitLabel, listJobs, readJobLog, waitForJob, executeStopJob, executeHintJob, readJobRecord, type JobRecord } from "@herdr-bots/bots/runner";
 import type { BotsPaths } from "@herdr-bots/bots/types";
 import { addWorkspaceOption, workspaceHomeOpts } from "../cli-helpers.js";
 import { resolveBotsPaths } from "@herdr-bots/bots/workspace";
@@ -20,6 +20,21 @@ function parseTimeout(raw: unknown): number {
     throw new Error(`Invalid --timeout "${String(raw)}": expected a non-negative number of seconds (0 waits indefinitely).`);
   }
   return value;
+}
+
+function parseHintIntervalValue(raw: unknown, flag: string): number {
+  const text = String(raw).trim();
+  if (!/^\d+$/.test(text)) {
+    throw new Error(`Invalid ${flag} "${text}": expected a non-negative integer number of seconds (0 disables).`);
+  }
+  const value = Number(text);
+  if (!Number.isSafeInteger(value)) throw new Error(`Invalid ${flag} "${text}": number is too large.`);
+  return value;
+}
+
+function parseHintInterval(raw: unknown): number {
+  if (raw === undefined) return DEFAULT_HINT_INTERVAL_SEC;
+  return parseHintIntervalValue(raw, "--hint-interval");
 }
 
 function parseTail(raw: unknown): number | undefined {
@@ -45,10 +60,12 @@ async function runStart(passthrough: string[], opts: Record<string, unknown>): P
   }
   const paths = pathsFrom(opts);
   const timeoutSec = parseTimeout(opts.timeout);
+  const hintIntervalSec = parseHintInterval(opts.hintInterval);
   const started = startJob(paths, {
     name: typeof opts.name === "string" ? opts.name : undefined,
     cwd: typeof opts.cwd === "string" ? opts.cwd : undefined,
     scope: typeof opts.scope === "string" ? opts.scope : undefined,
+    hintIntervalSec,
     argv: passthrough,
   });
   if (opts.wait) {
@@ -97,16 +114,34 @@ function reportLog(paths: BotsPaths, jobId: string, opts: Record<string, unknown
   process.stdout.write(result.content);
 }
 
+function reportCommandError(error: unknown, jobId: string, opts: Record<string, unknown>): void {
+  const message = error instanceof Error ? error.message : String(error);
+  if (opts.json) console.log(JSON.stringify({ ok: false, jobId, error: message }));
+  else console.error(`bots: ${message}`);
+  process.exitCode = 1;
+}
+
 async function reportStop(paths: BotsPaths, jobId: string, opts: Record<string, unknown>): Promise<void> {
   try {
     const result = await executeStopJob(paths, jobId);
     if (opts.json) console.log(JSON.stringify(result));
     else console.log(`stopped ${result.jobId} status=${result.status}`);
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    if (opts.json) console.log(JSON.stringify({ ok: false, jobId, error: message }));
-    else console.error(`bots: ${message}`);
-    process.exitCode = 1;
+    reportCommandError(error, jobId, opts);
+  }
+}
+
+function reportHint(paths: BotsPaths, jobId: string, opts: Record<string, unknown>): void {
+  try {
+    if (opts.interval === undefined) {
+      throw new Error("Missing --interval <sec>: pass a non-negative integer number of seconds (0 disables).");
+    }
+    const intervalSec = parseHintIntervalValue(opts.interval, "--interval");
+    const record = executeHintJob(paths, jobId, intervalSec);
+    if (opts.json) console.log(JSON.stringify(record));
+    else console.log(`hint ${record.jobId} interval=${record.hintIntervalSec}s updatedAt=${record.hintUpdatedAt ?? "null"}`);
+  } catch (error) {
+    reportCommandError(error, jobId, opts);
   }
 }
 
@@ -116,6 +151,7 @@ export function registerExecCommand(program: Command, passthrough: string[]): vo
     .option("--name <name>", "Human-readable job name used in ls and the [JOB] notification")
     .option("--cwd <dir>", "Working directory for the command (defaults to the current directory)")
     .option("--scope <scope>", "Scope label recorded on metadata and hc terminal labels")
+    .option("--hint-interval <sec>", "Seconds between [JOB_HINT] reminders while running (default 300, 0 disables)")
     .option("--wait", "Wait for the job to finish, then relay its exit code and a log summary")
     .option("--timeout <sec>", "With --wait: seconds before returning 124 (default 180, 0 waits indefinitely)")
     .option("--json", "Print structured JSON receipts")
@@ -152,4 +188,14 @@ export function registerExecCommand(program: Command, passthrough: string[]): vo
       await reportStop(pathsFrom(opts), jobId, opts);
     });
   addWorkspaceOption(stop, "Explicit workspace directory");
+
+  const hint = exec.command("hint <job-id>")
+    .description("Adjust the [JOB_HINT] reminder interval for a running job owned by the current local terminal")
+    .option("--interval <sec>", "Seconds between reminders (0 disables)")
+    .option("--json", "Print the updated job record as JSON")
+    .action((jobId: string, _opts: Record<string, unknown>, command: Command) => {
+      const opts = command.optsWithGlobals();
+      reportHint(pathsFrom(opts), jobId, opts);
+    });
+  addWorkspaceOption(hint, "Explicit workspace directory");
 }

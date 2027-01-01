@@ -5,11 +5,13 @@ import {
   existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, sep } from "node:path";
 import { buildCliCommand, renderComposedPrompt } from "@herdr-bots/bots/adapters";
 import { buildAgyHookCommand, buildAgyHookConfig } from "@herdr-bots/bots/adapters/agy";
 import { buildLaunchPlan, initBot, materializeComposedPrompt, setupHome } from "@herdr-bots/bots/runner";
 import { PACKAGE_ROOT, getBot, initTeam, resolveBotsPaths, writeRepoDoc } from "@herdr-bots/bots/workspace";
+import { cleanInheritedEnv } from "./support/isolated-env.mjs";
+import { withTempRoot } from "./support/temp-root.ts";
 
 const HOOK_SCRIPT = join(PACKAGE_ROOT, "assets", "agy-hook.mjs");
 
@@ -21,8 +23,9 @@ function tempRoot(t: TestContext, prefix: string): string {
 
 function cleanHookEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env };
+  cleanInheritedEnv(env);
   for (const key of Object.keys(env)) {
-    if (/^BOTS_/i.test(key) || key === "HERDR_BOTS_HOME" || /^HC_/i.test(key)) delete env[key];
+    if (/^HC_/i.test(key)) delete env[key];
   }
   return { ...env, ...extra };
 }
@@ -174,7 +177,7 @@ test("AGY plans native skill mirrors and hooks read-only, then materializes clea
   assert.deepEqual(Object.keys(hook), ["SessionStart", "PreToolUse"]);
   assert.deepEqual(hook.SessionStart, hook.PreToolUse[0].hooks);
   assert.equal(hook.PreToolUse.length, 1);
-  assert.equal(hook.PreToolUse[0].matcher, "invoke_subagent|define_subagent|run_workflow|swarm|run_command|ask_question|schedule|write_file|edit_file");
+  assert.equal(hook.PreToolUse[0].matcher, "invoke_subagent|define_subagent|run_workflow|swarm|run_command|manage_task|ask_question|schedule|write_file|edit_file");
   assert.equal(hook.PreToolUse[0].hooks.length, 1);
   const hookCommand = hook.PreToolUse[0].hooks[0].command;
   assert.equal(typeof hookCommand, "string");
@@ -189,6 +192,65 @@ test("AGY plans native skill mirrors and hooks read-only, then materializes clea
     mode: "rw",
     spawn: "true",
     home,
+    boardEnabled: false,
+  });
+});
+
+test("AGY materializes herdr-bots-exec MCP plugin, derives boardEnabled and writes only inside the bundle", async () => {
+  await withTempRoot("hb-agy-plugin-", async root => {
+    const home = join(root, "home");
+    const repo = join(root, "repo");
+    mkdirSync(home, { recursive: true });
+    mkdirSync(repo, { recursive: true });
+    setupHome({ homeDir: home, ignoreRepos: true });
+    initBot("worker", { homeOpts: home, callerCwd: home, mode: "rw", spawn: true });
+    const bot = getBot("worker", home);
+    const launch = {
+      cli: "agy", provider: null, model: null, thinking: null, fallback: [], matchedBy: "defaults", sourceFile: null,
+    };
+    const plain = await buildCliCommand(bot, launch, { cwd: repo, homeOpts: home });
+    const withBoard = await buildCliCommand(bot, launch, {
+      cwd: repo, homeOpts: home, extraSkillDirs: [join(PACKAGE_ROOT, "assets", "board-cli")],
+    });
+    assert.notEqual(plain.composedPrompt!.outputPath, withBoard.composedPrompt!.outputPath,
+      "boardEnabled must select a distinct bundle");
+    for (const [command, boardEnabled] of [[plain, false], [withBoard, true]] as const) {
+      const composed = command.composedPrompt!;
+      const bundleDir = dirname(composed.outputPath);
+      assert.equal(existsSync(join(bundleDir, ".agents")), false, "resolve must not write .agents");
+      const expectedPaths = [
+        join(bundleDir, ".agents", "session-context.json"),
+        join(bundleDir, ".agents", "hooks.json"),
+        join(bundleDir, ".agents", "plugins", "herdr-bots-exec", "plugin.json"),
+        join(bundleDir, ".agents", "plugins", "herdr-bots-exec", "mcp_config.json"),
+      ];
+      const generated = composed.generatedFiles ?? [];
+      for (const path of expectedPaths) assert.ok(generated.some(file => file.path === path), path);
+      assert.ok(generated.every(file => file.path.startsWith(bundleDir + sep)), "generated files stay in the bundle");
+      const homeBefore = readdirSync(home).sort();
+      materializeComposedPrompt(composed);
+      assert.deepEqual(readdirSync(home).sort(), homeBefore, "materialize must not write user home config");
+      assert.equal(existsSync(join(home, ".gemini")), false);
+      assert.equal(existsSync(join(root, ".gemini")), false);
+      const contextPath = join(bundleDir, ".agents", "session-context.json");
+      assert.equal(JSON.parse(readFileSync(contextPath, "utf8")).boardEnabled, boardEnabled);
+      const pluginDir = join(bundleDir, ".agents", "plugins", "herdr-bots-exec");
+      assert.deepEqual(JSON.parse(readFileSync(join(pluginDir, "plugin.json"), "utf8")), { name: "herdr-bots-exec" });
+      const mcpConfig = JSON.parse(readFileSync(join(pluginDir, "mcp_config.json"), "utf8"));
+      assert.deepEqual(mcpConfig, {
+        mcpServers: {
+          "herdr-bots-exec": {
+            command: process.execPath,
+            args: [join(PACKAGE_ROOT, "assets", "core", "agy-exec-mcp.mjs"), "--context", contextPath],
+          },
+        },
+      });
+      assert.equal(existsSync(mcpConfig.mcpServers["herdr-bots-exec"].args[0]), true);
+      const hooks = JSON.parse(readFileSync(join(bundleDir, ".agents", "hooks.json"), "utf8"));
+      assert.equal(hooks["herdr-bots"].PreToolUse[0].matcher,
+        "invoke_subagent|define_subagent|run_workflow|swarm|run_command|manage_task|ask_question|schedule|write_file|edit_file");
+      assert.ok(hooks["herdr-bots"].SessionStart[0].command.includes("agy-hook.mjs"));
+    }
   });
 });
 
@@ -440,7 +502,7 @@ test("agy-hook.mjs ignores unrelated hook events without creating state", t => {
   assert.deepEqual(readdirSync(contextDir), ["session-context.json"]);
 });
 
-test("agy-hook.mjs PreToolUse denies native agent tools and bare hc run coding CLIs", t => {
+test("agy-hook.mjs PreToolUse denies native agent tools and every run_command/manage_task with MCP guidance", t => {
   const root = tempRoot(t, "hb-agy-guard-");
   const allowed = writeContext(join(root, "allowed"), { spawn: "true" });
   const forbidden = writeContext(join(root, "forbidden"), { spawn: "false" });
@@ -466,6 +528,8 @@ test("agy-hook.mjs PreToolUse denies native agent tools and bare hc run coding C
   const env = { BOTS_TEAM_SPAWN: "" };
   assert.match(runHook(nativeCall, { env, cwd: root }).reason, /spawn=false/);
   assert.match(runHook(nativeCall, { env, args: ["--context=" + allowed.contextPath] }).reason, /bots resolve/);
+  // Previously only IsDaemon:true and bare hc run coding CLIs were denied here; A13 replaces
+  // that whitelist with an unconditional deny for run_command and manage_task.
   const deniedCommands = [
     "hc run --bg -- pi --model test",
     "hc run -- agy --mode plan",
@@ -483,50 +547,37 @@ test("agy-hook.mjs PreToolUse denies native agent tools and bare hc run coding C
     "bash -c 'hc run --bg -- pi'",
     "sh -c \"hc run -- agy\"",
     "cmd /c hc run -- codex",
-  ];
-  for (const commandLine of deniedCommands) {
-    const result = runHook(
-      { hookEventName: "PreToolUse", toolCall: { name: "run_command", args: { CommandLine: commandLine } } },
-      { args: ["--context", allowed.contextPath] }
-    );
-    assert.equal(result.decision, "deny", commandLine);
-    assert.match(result.reason, /board task run/);
-    assert.match(result.reason, /board task team/);
-  }
-  const allowedCommands = [
+    "npm test",
+    "npm run build",
     "hc run --bg -- npm test",
     "bots run worker --cwd .",
-    "node skills/herdr-bots/scripts/bots.mjs run worker",
-    "hc run --bg -- node skills/herdr-bots/scripts/bots.mjs run worker",
-    "hc run --bg -- npm test",
     "echo \"hc run --bg -- pi\"",
-    "printf '%s' 'hc run -- agy'",
     "git commit -m \"avoid hc run -- codex\"",
-    "rg -n \"hc run -- pi\" src",
-    "hc run --bg -- bash -c 'npm test'",
-    "hc run --bg npm test",
-    "hc run reviewer 'task'",
-    "hc run --help",
-    "bash -c 'npm test'",
-    "sh -c \"echo hc run -- pi\"",
+    "",
   ];
-  for (const commandLine of allowedCommands) {
-    const result = runHook(
-      { hookEventName: "PreToolUse", toolCall: { name: "run_command", args: { CommandLine: commandLine } } },
-      { args: ["--context", allowed.contextPath] }
-    );
-    assert.deepEqual(result, {}, commandLine);
+  for (const name of ["run_command", "manage_task"]) {
+    for (const args of [
+      ...deniedCommands.map(CommandLine => ({ CommandLine })),
+      { CommandLine: "npm run dev", IsDaemon: true },
+      { CommandLine: "npm run dev", IsDaemon: false },
+      { CommandLine: "npm run dev", IsDaemon: "true" },
+      { CommandLine: "npm run dev", IsDaemon: 1 },
+      { CommandLine: "npm run dev" },
+      {},
+    ]) {
+      const result = runHook(
+        { hookEventName: "PreToolUse", toolCall: { name, args } },
+        { args: ["--context", allowed.contextPath] }
+      );
+      assert.equal(result.decision, "deny", JSON.stringify({ name, args }));
+      assert.match(result.reason, /bots_exec/);
+      assert.match(result.reason, /bots_exec_manage/);
+      assert.match(result.reason, /herdr_cli/);
+      assert.doesNotMatch(result.reason, /\bboard\b/i);
+    }
   }
   assert.deepEqual(runHook("{bad json", { args: ["--context", allowed.contextPath] }), {});
   assert.deepEqual(runHook({}, { args: ["--context", allowed.contextPath] }), {});
-  assert.deepEqual(runHook(
-    { hookEventName: "PreToolUse", toolCall: { name: "run_command", args: {} } },
-    { args: ["--context", allowed.contextPath] }
-  ), {});
-  assert.deepEqual(runHook(
-    { hookEventName: "PreToolUse", toolCall: { name: "run_command", args: { CommandLine: "" } } },
-    { args: ["--context", allowed.contextPath] }
-  ), {});
   assert.deepEqual(runHook(
     { hookEventName: "PreToolUse", toolCall: { name: "view_file", args: { path: "x" } } },
     { args: ["--context", allowed.contextPath] }
@@ -613,7 +664,7 @@ test("Codex disables multi_agent for every launch", async t => {
   assert.ok(posixSpecial.includes("'/tmp/c d/session-context.json'"));
 });
 
-test("agy-hook.mjs blocks native ask, schedule, daemon commands and artifact writes with Board guidance", t => {
+test("agy-hook.mjs blocks native ask, schedule, shell/task commands and artifact writes with guidance", t => {
   const root = tempRoot(t, "hb-agy-native-boundaries-");
   const { contextPath } = writeContext(root, { spawn: "true" });
   const hook = (name: string, args: Record<string, unknown> = {}) => runHook(
@@ -631,16 +682,22 @@ test("agy-hook.mjs blocks native ask, schedule, daemon commands and artifact wri
   assert.match(schedule.reason, /bots exec/);
   assert.match(schedule.reason, /board ask/);
 
-  const daemon = hook("run_command", { CommandLine: "npm run dev", IsDaemon: true });
-  assert.equal(daemon.decision, "deny");
-  assert.match(daemon.reason, /bots exec -- <cmd>/);
-  for (const args of [
-    { CommandLine: "npm run dev", IsDaemon: false },
-    { CommandLine: "npm run dev", IsDaemon: "true" },
-    { CommandLine: "npm run dev", IsDaemon: 1 },
-    { CommandLine: "npm run dev" },
-  ]) {
-    assert.deepEqual(hook("run_command", args), {}, JSON.stringify(args));
+  for (const name of ["run_command", "manage_task"]) {
+    for (const args of [
+      { CommandLine: "npm run dev", IsDaemon: true },
+      { CommandLine: "npm run dev", IsDaemon: false },
+      { CommandLine: "npm run dev", IsDaemon: "true" },
+      { CommandLine: "npm run dev", IsDaemon: 1 },
+      { CommandLine: "npm run dev" },
+      {},
+    ]) {
+      const denied = hook(name, args);
+      assert.equal(denied.decision, "deny", JSON.stringify({ name, args }));
+      assert.match(denied.reason, /bots_exec/);
+      assert.match(denied.reason, /bots_exec_manage/);
+      assert.match(denied.reason, /herdr_cli/);
+      assert.doesNotMatch(denied.reason, /\bboard\b/i);
+    }
   }
 
   for (const name of ["write_file", "edit_file"]) {

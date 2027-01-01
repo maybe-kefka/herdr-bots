@@ -25,7 +25,7 @@ Four context subjects (`repo`, `bot`, `team`, `role`) share four-piece directori
 
 Filters in `.herdr-bots/config.local.jsonc` apply `defaults` → exact bot → [team role](teams.md#context-permissions-and-role-bindings); omitted fields persist, lists replace. `context` booleans select `cwd`/`bot`/`repo` instructions; `skills` values are `true`, `false`/`[]`, or directory names for `cwd`, bot `skills/` plus manifest paths, or repo skills; `tools` (`bot`/`repo`) are `true`, `false`/`[]`, or names (`tools:reviewer` filters that key). Inspect `bots resolve reviewer --cwd . --json` for `config.sources`, `promptFiles`, `skillPaths`, `skillEntries`, `missingSkillPaths`; session rules load first and `--no-repo` skips repo sources. Adapter-specific prompt and skill delivery is described in [adapt a coding CLI](how-to-adapt-new-cli.md).
 
-Codex gets `--disable multi_agent`, Pi excludes subagent tools and AGY `PreToolUse` blocks native delegation, `ask_question`, `schedule`, `run_command` with `IsDaemon: true`, writes carrying `ArtifactMetadata` and bare `hc run` launches of Pi/AGY/Codex.
+Codex gets `--disable multi_agent`, Pi excludes subagent tools and AGY `PreToolUse` blocks native delegation, `ask_question`, `schedule`, all `run_command`/`manage_task` (any `IsDaemon`) and `ArtifactMetadata` writes; MCP blocks bare `hc run`.
 
 ## Skills and tools
 

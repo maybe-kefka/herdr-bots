@@ -13,6 +13,7 @@ export * from "./shell.js";
 export * from "./spawn-guard.js";
 export * from "./exec-job-launch.js";
 export * from "./exec-job-ops.js";
+export * from "./exec-job-hint.js";
 export * from "./exec-job-stop.js";
 export * from "./exec-job-store.js";
 export * from "./collab-core.js";

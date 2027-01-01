@@ -235,6 +235,100 @@ let finalized = false;
 let terminationSignal = null;
 let killTimer = null;
 let logError = null;
+const DEFAULT_HINT_INTERVAL_SEC = 300;
+const DEFAULT_HINT_POLL_MS = 1000;
+const HINT_SEND_TIMEOUT_MS = 10000;
+let hintTimer = null;
+let hintChild = null;
+let hintInFlight = false;
+let lastHintAttemptMs = 0;
+function formatDuration(ms) {
+  const total = Number.isFinite(ms) && ms > 0 ? Math.floor(ms / 1000) : 0;
+  const hours = Math.floor(total / 3600), minutes = Math.floor(total / 60) % 60, seconds = total % 60;
+  if (hours > 0) return `${hours}h${minutes > 0 ? `${minutes}m` : ""}`;
+  return minutes > 0 ? `${minutes}m${seconds > 0 ? `${seconds}s` : ""}` : `${seconds}s`;
+}
+function hintTimeMs(value) {
+  const parsed = typeof value === "string" && value ? Date.parse(value) : NaN;
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+function hintIntervalOf(record) {
+  const value = record.hintIntervalSec;
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return DEFAULT_HINT_INTERVAL_SEC;
+  return Math.floor(value);
+}
+function hintPollMs() {
+  const raw = Number(process.env.BOTS_EXEC_HINT_POLL_MS);
+  return Number.isInteger(raw) && raw >= 10 ? raw : DEFAULT_HINT_POLL_MS;
+}
+function hintLineFor(record, intervalSec, nowMs) {
+  const startedAtMs = hintTimeMs(record.startedAt);
+  let quietSinceMs = startedAtMs;
+  try {
+    const stat = statSync(logFile);
+    if (Number.isFinite(stat.mtimeMs)) quietSinceMs = Math.max(startedAtMs, stat.mtimeMs);
+  } catch {
+    // Fall back to startedAt when the log file cannot be stat'ed.
+  }
+  const logPath = typeof record.logFile === "string" && record.logFile ? record.logFile : logFile;
+  const elapsed = formatDuration(nowMs - startedAtMs), silent = formatDuration(nowMs - quietSinceMs);
+  return `[JOB_HINT] id=${record.jobId} name=${record.name} elapsed=${elapsed} silent=${silent} interval=${intervalSec}s log=${logPath} | adjust: bots exec hint ${record.jobId} --interval <sec|0> | log: bots exec log ${record.jobId} --tail 30 | stop: bots exec stop ${record.jobId}`;
+}
+function persistHintSent() {
+  const stamp = new Date().toISOString();
+  try {
+    updateMeta(current => {
+      if (!current || current.status !== "running") return current;
+      return { ...current, lastHintAt: stamp, hintCount: (Number.isInteger(current.hintCount) && current.hintCount >= 0 ? current.hintCount : 0) + 1 };
+    });
+  } catch (error) {
+    diagnose(`failed to persist hint state for ${opts.job}: ${errorText(error)}`);
+  }
+}
+function sendHint(record, intervalSec, nowMs) {
+  const owner = typeof record.owner === "string" ? record.owner.trim() : "";
+  if (!owner) return;
+  lastHintAttemptMs = nowMs;
+  if (owner.includes("/")) return diagnose(`skipping hint for ${opts.job}: owner ${owner} is not local`);
+  hintInFlight = true;
+  const line = hintLineFor(record, intervalSec, nowMs);
+  const sender = spawn("hc", ["send", "--json", "--if", "idle", owner, "--", line], {
+    env: baseEnv, stdio: "ignore", detached: true, windowsHide: true,
+  });
+  hintChild = sender;
+  let settled = false, guard = null;
+  const settle = (ok, reason) => {
+    if (settled) return;
+    settled = true;
+    if (guard) clearTimeout(guard);
+    if (hintChild === sender) hintChild = null;
+    hintInFlight = false;
+    if (finalized) return;
+    if (ok) persistHintSent();
+    else diagnose(`hint delivery failed for ${opts.job} owner ${owner}: ${reason}`);
+  };
+  guard = setTimeout(() => {
+    try { sender.kill("SIGKILL"); } catch {}
+    settle(false, "timed out");
+  }, HINT_SEND_TIMEOUT_MS);
+  guard.unref?.();
+  sender.on("error", error => settle(false, error instanceof Error ? error.message : String(error)));
+  sender.on("exit", (code, signal) => settle(code === 0, signal ? `signal ${signal}` : `exit status ${code}`));
+  sender.unref();
+}
+function pollHint() {
+  if (finalized || hintInFlight || !child || child.exitCode !== null || child.signalCode !== null) return;
+  const record = readMeta();
+  if (!record || typeof record !== "object" || record.status !== "running") return;
+  const intervalSec = hintIntervalOf(record);
+  if (intervalSec <= 0) return;
+  const nowMs = Date.now();
+  const anchorMs = Math.max(hintTimeMs(record.startedAt), hintTimeMs(record.lastHintAt), hintTimeMs(record.hintUpdatedAt), lastHintAttemptMs);
+  if (nowMs - anchorMs < intervalSec * 1000) return;
+  sendHint(record, intervalSec, nowMs);
+}
+function startHintTimer() { if (hintTimer || finalized) return; hintTimer = setInterval(pollHint, hintPollMs()); hintTimer.unref?.(); }
+startHintTimer();
 
 function exitLabelFor(record) {
   if (record.exitCode !== null && record.exitCode !== undefined) return String(record.exitCode);
@@ -276,6 +370,15 @@ function finalize(outcome) {
   if (finalized) return;
   finalized = true;
   if (killTimer) clearTimeout(killTimer);
+  if (hintTimer) {
+    clearInterval(hintTimer);
+    hintTimer = null;
+  }
+  if (hintChild) {
+    try { hintChild.kill("SIGTERM"); } catch {}
+    hintChild = null;
+  }
+  hintInFlight = false;
   if (logFd !== null) {
     try { closeSync(logFd); } catch {}
     logFd = null;

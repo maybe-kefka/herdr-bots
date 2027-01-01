@@ -61,7 +61,7 @@ node .agents/skills/herdr-bots/scripts/bots.mjs resolve implementer --home . --c
 - **回执**　按 `event_id` 加 `--ack <eventId>`，默认确认本轮前确证送达项。已读或派工仍需回应，切入后默认空闲 9 秒每项至多提醒一次，查 `/api/liveness` 的 `ownerTasks`。
 - **防停转**　Board 运行时，委派节点等待集（waiting set）空且持续空闲先收 `[HARNESS_NUDGE]`，再向上级发 `[STALLED]`；异常退出发 `[CRASHED]`，全组静止发 `[RUN_STALLED]`。前台 Board 退出或收到 SIGINT、SIGTERM 时恢复标签。
 - **投递**　`bots reply`、`bots send` 与 Board 按目标共享 FIFO。忙碌或有草稿时，`queued` 保留 `id` 等待，Board 重启续投有效队列，同任务可分段合送。`unknown` 先核实未送达再重试。待处理只计 `open`，已答 `delivering` 到已归档或全部查看排队原因，投递异常单列。
-- **原生边界**　Codex 恒传 `--disable multi_agent`，Pi 排除原生 subagent 工具，AGY `PreToolUse` 拦截 `ask_question`、`schedule`、`IsDaemon` 为真的 `run_command` 与带 `ArtifactMetadata` 的写文件。
+- **原生边界**　Codex 恒传 `--disable multi_agent`，Pi 排除 subagent，AGY `PreToolUse` 拦截 `ask_question`、`schedule`、全部 `run_command`/`manage_task`（不计 `IsDaemon`）与 `ArtifactMetadata` 写入。
 
 ## 工作区与可选全局命令
 

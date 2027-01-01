@@ -5,6 +5,7 @@ import { hcAvailable } from "@herdr-bots/hc/cli";
 import type { BotsPaths } from "../types.js";
 import { runtimeEntries } from "../config/runtime-entries.js";
 import {
+  DEFAULT_HINT_INTERVAL_SEC,
   createJobId,
   ensureJobsDir,
   initJobLogFile,
@@ -20,6 +21,7 @@ export interface StartJobOptions {
   name?: string;
   cwd?: string;
   scope?: string;
+  hintIntervalSec?: number;
   argv: string[];
   env?: NodeJS.ProcessEnv;
 }
@@ -102,6 +104,10 @@ export function startJob(paths: BotsPaths, options: StartJobOptions): JobRecord 
   const name = options.name !== undefined ? cleanSingleLine(options.name, "Job name") : commandName(argv);
   if (!name) throw new Error("Job name cannot be empty.");
   const scope = optionalLabel(options.scope, "Scope");
+  const hintIntervalSec = options.hintIntervalSec ?? DEFAULT_HINT_INTERVAL_SEC;
+  if (!Number.isSafeInteger(hintIntervalSec) || hintIntervalSec < 0) {
+    throw new Error(`Invalid hintIntervalSec "${String(hintIntervalSec)}": expected a non-negative integer number of seconds.`);
+  }
   const owner = optionalLabel(env.HC_TERMINAL_ID, "Owner terminal");
   const runId = optionalLabel(env.BOTS_TEAM_RUN_ID, "Team run id");
   const jobsDir = paths.jobsDir;
@@ -128,6 +134,10 @@ export function startJob(paths: BotsPaths, options: StartJobOptions): JobRecord 
     startedAt: new Date().toISOString(),
     finishedAt: null,
     logFile,
+    hintIntervalSec,
+    lastHintAt: null,
+    hintCount: 0,
+    hintUpdatedAt: null,
   };
   writeJobRecord(jobsDir, record);
 

@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import type { BotsPaths } from "../types.js";
 import { hcExec, hcGetDetail } from "./collab-terminal.js";
+import { cleanTerminalId, isRemote, positivePid, validateOwnership } from "./exec-job-owner.js";
 import { reconcileJob } from "./exec-job-ops.js";
 import {
   isValidJobId,
@@ -39,20 +40,6 @@ function sleep(ms: number): Promise<void> {
   return new Promise(resolvePromise => setTimeout(resolvePromise, ms));
 }
 
-function cleanTerminalId(value: string | null | undefined): string | null {
-  if (typeof value !== "string") return null;
-  const trimmed = value.trim();
-  return trimmed || null;
-}
-
-function isRemote(value: string): boolean {
-  return value.includes("/");
-}
-
-function positivePid(value: number | null | undefined): number | null {
-  return Number.isInteger(value) && (value as number) > 0 ? (value as number) : null;
-}
-
 function processAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
@@ -89,26 +76,6 @@ function childIdentity(pid: number, record: JobRecord): boolean | null {
   if (!args) return false;
   if (!Array.isArray(record.argv) || record.argv.length !== args.length) return false;
   return record.argv.every((part, index) => part === args[index]);
-}
-
-function validateOwnership(record: JobRecord, caller: string | null): string {
-  if (!caller) {
-    throw new Error(`HC_TERMINAL_ID is required to stop job ${record.jobId}; only the owning terminal may stop a job.`);
-  }
-  if (isRemote(caller)) {
-    throw new Error(`Refusing to stop job ${record.jobId}: caller terminal ${caller} is remote.`);
-  }
-  const owner = cleanTerminalId(record.owner);
-  if (!owner) {
-    throw new Error(`Refusing to stop job ${record.jobId}: no recorded owner.`);
-  }
-  if (isRemote(owner)) {
-    throw new Error(`Refusing to stop job ${record.jobId}: owner ${owner} is remote.`);
-  }
-  if (owner !== caller) {
-    throw new Error(`Refusing to stop job ${record.jobId}: job belongs to ${owner}, not ${caller}.`);
-  }
-  return owner;
 }
 
 function probeDirect(record: JobRecord): DirectProbe {

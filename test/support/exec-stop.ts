@@ -115,6 +115,10 @@ export function baseRecord(jobsDir: string, overrides: Partial<JobRecord>): JobR
     startedAt: new Date(Date.now() - 60000).toISOString(),
     finishedAt: null,
     logFile: join(jobsDir, "jdefault01.log"),
+    hintIntervalSec: 300,
+    lastHintAt: null,
+    hintCount: 0,
+    hintUpdatedAt: null,
     ...overrides,
   };
 }

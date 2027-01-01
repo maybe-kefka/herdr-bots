@@ -24,12 +24,15 @@ test("the standalone AGY hook enforces native tool boundaries with local guidanc
   const { runtimeEntries } = await import("@herdr-bots/bots/config");
   const { assetsRoot, sessionAssets = "core" } = runtimeEntries();
   const script = join(assetsRoot, sessionAssets, "agy-hook.mjs");
-  for (const name of ["ask_question", "schedule", "write_file"]) {
+  for (const name of ["ask_question", "schedule", "write_file", "run_command", "manage_task"]) {
     const toolCall = { name, args: { ArtifactMetadata: {} } };
     const input = JSON.stringify({ hookEventName: "PreToolUse", toolCall });
     const result = JSON.parse(execFileSync(process.execPath, [script], { input, encoding: "utf8", timeout: 5000 }));
     assert.equal(result.decision, "deny");
     assert.doesNotMatch(result.reason, /board|bots (ask|artifact)\b/i);
+    if (name === "run_command" || name === "manage_task") {
+      for (const tool of ["bots_exec", "bots_exec_manage", "herdr_cli"]) assert.match(result.reason, new RegExp(tool));
+    }
   }
 });
 

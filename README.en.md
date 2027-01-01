@@ -61,7 +61,7 @@ Stop legacy writers and the old Board, back up `.herdr-bots/`, then update. Ordi
 - **Receipts** — Add `--ack <eventId>` per `event_id`; defaults cover deliveries confirmed before this turn. Reading or dispatch leaves events pending; each prompts one reminder after 9 s idle; check `ownerTasks` at `/api/liveness`.
 - **Anti-stall** — While the Board runs, idle delegates with an empty waiting set get `[HARNESS_NUDGE]`, then owners get `[STALLED]`; early exits trigger `[CRASHED]` and idle runs `[RUN_STALLED]`. Foreground Board restores labels on exit, SIGINT or SIGTERM.
 - **Delivery** — `bots reply`, `bots send` and Board share a target FIFO. On `queued`, save the `id` and wait; Board resumes eligible deliveries on restart and batches same-Task messages. Confirm non-delivery before retrying `unknown`. Only `open` Asks count as pending; `delivering` entries and queue reasons appear under Archived or All.
-- **Native boundaries** — Codex passes `--disable multi_agent`; Pi excludes native subagent tools; AGY's `PreToolUse` hook blocks `ask_question`, `schedule`, `run_command` with `IsDaemon: true` and writes carrying `ArtifactMetadata`.
+- **Native boundaries** — Codex passes `--disable multi_agent`; Pi excludes native subagent tools; AGY `PreToolUse` blocks `ask_question`, `schedule`, all `run_command`/`manage_task` (any `IsDaemon`) and `ArtifactMetadata` writes.
 
 ## Workspace and optional global command
 
